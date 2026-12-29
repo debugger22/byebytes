@@ -80,7 +80,12 @@ left_meson() { has meson-build builddir; }
 
 tool_ccache() {
   project ccache
-  command -v ccache || { [ $system = macos ] && brew install ccache || sudo apt-get install -qy ccache; }
+  # Homebrew would build it from its source on an Intel Mac, which takes most of an hour.
+  if ! command -v ccache && [ $system = macos ]; then
+    get https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-darwin.tar.gz "$work/ccache.tar.gz"
+    tar -xzf "$work/ccache.tar.gz" -C "$work" && cp "$work"/ccache-*-darwin/ccache "$work/bin/"
+  fi
+  command -v ccache || sudo apt-get install -qy ccache
   echo 'int main(void) { return 0; }' > main.c
   ccache cc -c main.c -o main.o
 }
@@ -648,6 +653,10 @@ left_pulumi() { has pulumi-plugins "$HOME/.pulumi/plugins"; }
 
 tool_helm() {
   project helm
+  if ! command -v helm; then
+    get "https://get.helm.sh/helm-v3.22.2-$([ $system = macos ] && echo darwin || echo linux)-amd64.tar.gz" "$work/helm.tar.gz"
+    tar -xzf "$work/helm.tar.gz" -C "$work" && cp "$work"/*-amd64/helm "$work/bin/"
+  fi
   helm repo add stable https://charts.helm.sh/stable --force-update
   helm pull stable/redis --untar=false
 }

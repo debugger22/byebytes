@@ -22,6 +22,8 @@ byebytes=$work/bin/byebytes
 [ -f "$program" ] && cp "$program" "$byebytes" || cp "$program.exe" "$byebytes.exe" || exit 2
 export PATH="$work/bin:$PATH" CI=1 DO_NOT_TRACK=1
 case "$(uname -s)" in Darwin) system=macos ;; Linux) system=linux ;; *) system=windows ;; esac
+# Some machines have Go, but not on the path.
+command -v go > /dev/null || for go in "${AGENT_TOOLSDIRECTORY:-/none}"/go/*/*/bin; do [ ! -x "$go/go" ] || export PATH="$go:$PATH"; done
 local_data=$([ $system = windows ] && cygpath -u "$LOCALAPPDATA")
 cache=$([ $system = macos ] && echo "$HOME/Library/Caches" || echo "$HOME/.cache")
 
@@ -67,8 +69,16 @@ make_all() {
     echo "== $tool"
     # In its own shell, so one tool can not change the folder or stop the others.
     # Bash forgets `set -e` inside anything that is followed by `||`.
-    ( set -e; "tool_$tool" ) > "$work/$tool.log" 2>&1
-    if [ $? != 0 ]; then
+    ( set -e; "tool_$tool" ) > "$work/$tool.log" 2>&1 &
+    local run=$!
+    # One that hangs must not keep the others from being checked.
+    ( sleep 900; echo "It was stopped after 15 minutes"; kill $run ) >> "$work/$tool.log" 2>&1 &
+    local limit=$!
+    disown $limit # So that Bash says nothing when it ends.
+    if wait $run; then
+      kill $limit
+    else
+      kill $limit 2> /dev/null
       echo "$tool: did not work" | tee -a "$problems"
       tail -25 "$work/$tool.log"
     fi
