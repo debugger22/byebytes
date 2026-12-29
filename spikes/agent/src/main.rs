@@ -5,35 +5,16 @@ use std::{
 };
 
 pub fn open_panel() {
-    let panel = std::env::current_exe()
-        .unwrap()
-        .with_file_name(if cfg!(windows) {
-            "spike-map.exe"
-        } else {
-            "spike-map"
-        });
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_millis();
-    if let Err(e) = Command::new(panel)
-        .env("SPIKE_MODE", "panel")
-        .env("SPIKE_CLICKED", now.to_string())
-        .spawn()
-    {
+    let panel = std::env::current_exe().unwrap().with_file_name(if cfg!(windows) { "spike-map.exe" } else { "spike-map" });
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis();
+    if let Err(e) = Command::new(panel).env("SPIKE_MODE", "panel").env("SPIKE_CLICKED", now.to_string()).spawn() {
         eprintln!("could not open the panel: {e}");
     }
 }
 
 fn main() {
-    let seconds = std::env::var("AGENT_SECONDS")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(20);
-    tray::run(
-        Duration::from_secs(seconds),
-        std::env::var("AGENT_OPEN").is_ok(),
-    );
+    let seconds = std::env::var("AGENT_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(20);
+    tray::run(Duration::from_secs(seconds), std::env::var("AGENT_OPEN").is_ok());
 }
 
 #[cfg(target_os = "linux")]
@@ -62,10 +43,7 @@ mod tray {
         // Some desktops, such as plain GNOME, have no tray. That must not stop the program.
         match Tray.assume_sni_available(true).spawn() {
             Ok(_tray) => {
-                println!(
-                    "agent: tray ready {} ms after start",
-                    start.elapsed().as_millis()
-                );
+                println!("agent: tray ready {} ms after start", start.elapsed().as_millis());
                 wait(time, open);
             }
             Err(e) => {
@@ -94,9 +72,7 @@ mod tray {
     use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
     fn icon() -> Icon {
-        let file = std::io::Cursor::new(include_bytes!(
-            "../../../assets/icons/tray@2x.png"
-        ));
+        let file = std::io::Cursor::new(include_bytes!("../../../assets/icons/tray@2x.png"));
         let mut reader = png::Decoder::new(file).read_info().expect("a valid icon");
         let mut data = vec![0; reader.output_buffer_size().expect("a known size")];
         let info = reader.next_frame(&mut data).expect("one frame");
@@ -119,8 +95,7 @@ mod tray {
         }));
         let (start, mut tray) = (Instant::now(), None);
         events.run(move |event, _, flow| {
-            *flow =
-                ControlFlow::WaitUntil(start + if auto { Duration::from_secs(1) } else { time });
+            *flow = ControlFlow::WaitUntil(start + if auto { Duration::from_secs(1) } else { time });
             match event {
                 Event::NewEvents(StartCause::Init) => {
                     let builder = TrayIconBuilder::new().with_tooltip("Byebytes test");
@@ -130,10 +105,7 @@ mod tray {
                     #[cfg(not(target_os = "macos"))]
                     let builder = builder.with_icon(icon());
                     tray = Some(builder.build().expect("a tray icon"));
-                    println!(
-                        "agent: tray icon shown {} ms after start",
-                        start.elapsed().as_millis()
-                    );
+                    println!("agent: tray icon shown {} ms after start", start.elapsed().as_millis());
                 }
                 Event::NewEvents(StartCause::ResumeTimeReached { .. }) if auto => {
                     auto = false;
@@ -143,11 +115,7 @@ mod tray {
                     tray.take();
                     *flow = ControlFlow::Exit;
                 }
-                Event::UserEvent(TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    ..
-                }) => open_panel(),
+                Event::UserEvent(TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. }) => open_panel(),
                 _ => {}
             }
         });
