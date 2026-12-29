@@ -107,10 +107,11 @@ impl<'a> Screen<'a> {
     /// Press Tab until this has the keyboard.
     #[track_caller]
     fn tab_to(&mut self, label: &str) -> Node {
+        let label = as_here(label);
         for _ in 0..200 {
             self.cx.simulate_keystrokes("tab");
             // A label that ends in a space or a full stop is only the start of one. Tabs have shortcuts.
-            let fits = |n: &Node| n.role != "Tab" && (n.label == label || label.ends_with([' ', '.']) && n.label.starts_with(label));
+            let fits = |n: &Node| n.role != "Tab" && (n.label == label || label.ends_with([' ', '.']) && n.label.starts_with(&label));
             if let Some(node) = self.focused().filter(fits) {
                 return node;
             }
