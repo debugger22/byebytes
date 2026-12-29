@@ -21,6 +21,7 @@ contains = ["*/hex_metadata.config", "*/mix.exs", "*/rebar.config"]
 git_ignored = true
 pinned_by = ["mix.lock"]
 restore = "mix deps.get"
+wake = [{ with = ["mix.lock"], run = ["mix deps.get"] }]
 
 [[rule]]
 id = "rebar-build"

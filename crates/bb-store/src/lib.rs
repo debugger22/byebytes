@@ -3,6 +3,7 @@
 //! It is also the journal. A row is written, and on the disk, before the folder it describes is
 //! touched, so whatever happens next, the file says where everything is.
 
+mod asleep;
 mod due;
 mod stats;
 mod watch;
@@ -14,6 +15,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+pub use asleep::Asleep;
 pub use due::{last_due, next_cleanup, next_due};
 pub use stats::{Cleanup, Records, Removed, Table, ask, export};
 pub use watch::{Alert, AlertKind, Every, Found, Scan, Settings};
@@ -226,6 +228,11 @@ const FORMATS: &[&str] = &[
     "
     -- NULL is forever, 0 is until the next build, anything else is a time.
     ALTER TABLE keeps ADD COLUMN until INTEGER;
+",
+    "
+    CREATE TABLE asleep (project TEXT PRIMARY KEY, cleanup INTEGER NOT NULL REFERENCES cleanups(id)) STRICT;
+    -- The commands someone allowed to run in a project, one on each line.
+    CREATE TABLE agreed (project TEXT PRIMARY KEY, commands TEXT NOT NULL) STRICT;
 ",
 ];
 

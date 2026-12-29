@@ -8,9 +8,11 @@
 mod files;
 mod hold;
 pub mod keep;
+mod programs;
 mod sure;
 pub mod talk;
 mod users;
+pub mod wake;
 
 use bb_platform::FileId;
 use bb_rules::Group;
@@ -89,6 +91,9 @@ pub struct Choice {
     /// Hold everything, even what a build makes again.
     pub hold_all: bool,
     pub hold_days: u64,
+    /// Someone just said that they are done with these worktrees, so a change a moment ago is no
+    /// reason to wait. Every other check stays.
+    pub done: bool,
 }
 
 impl Default for Choice {
@@ -106,6 +111,7 @@ impl Default for Choice {
             enough: None,
             hold_all: false,
             hold_days: 7,
+            done: false,
         }
     }
 }
@@ -172,6 +178,7 @@ pub struct Plan {
     sure: bool,
     unused_days: u64,
     hold_days: u64,
+    done: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -247,7 +254,14 @@ impl Engine {
     /// Choose from what a scan found. Nothing is touched.
     pub fn plan(&self, report: &Report, choice: &Choice, scanner: &Scanner<'_>) -> Result<Plan> {
         let keeps = self.store.keeps()?;
-        let mut plan = Plan { hold_days: choice.hold_days, enough: choice.enough, sure: choice.sure, unused_days: choice.unused_days, ..Plan::default() };
+        let mut plan = Plan {
+            hold_days: choice.hold_days,
+            enough: choice.enough,
+            sure: choice.sure,
+            unused_days: choice.unused_days,
+            done: choice.done,
+            ..Plan::default()
+        };
         let items = report.items.iter().filter(|i| match i.group {
             Group::Rebuild => true,
             Group::Download => choice.downloads,
@@ -307,8 +321,9 @@ impl Engine {
         sure::why_not(item, scanner.made_by(&item.rule), &self.home, removed)
     }
 
-    /// Carry out a plan, one folder at a time. Everything is checked again first.
-    pub fn run(&mut self, plan: &Plan, scanner: &Scanner<'_>, mut tell: impl FnMut(&Planned, &Outcome)) -> Result<()> {
+    /// Carry out a plan, one folder at a time. Everything is checked again first. Returns the number
+    /// of the cleanup.
+    pub fn run(&mut self, plan: &Plan, scanner: &Scanner<'_>, mut tell: impl FnMut(&Planned, &Outcome)) -> Result<i64> {
         let free = |path: &Path| bb_platform::free_space(path).map(|(free, _)| free);
         let cleanup = self.store.start_cleanup(free(&self.home))?;
         for entry in &plan.entries {
@@ -320,7 +335,7 @@ impl Engine {
             tell(entry, &outcome);
         }
         self.store.finish_cleanup(cleanup, free(&self.home))?;
-        Ok(())
+        Ok(cleanup)
     }
 
     fn remove_one(&mut self, cleanup: i64, entry: &Planned, plan: &Plan, scanner: &Scanner<'_>) -> Result<Outcome> {
@@ -358,7 +373,8 @@ impl Engine {
             Ok(Some(found)) => return refuse(&format!("holds something on your Keep list: {}", found.display())),
             Err(e) => return refuse(&format!("could not be checked against your Keep list: {}", files::explain(&e))),
         }
-        if fresh.size().changed.is_some_and(|t| bb_store::now().saturating_sub(t) < JUST_NOW) {
+        let done = plan.done && entry.hold && matches!(fresh, Target::Worktree(_));
+        if !done && fresh.size().changed.is_some_and(|t| bb_store::now().saturating_sub(t) < JUST_NOW) {
             return refuse("changed in the last minute, so something may be using it");
         }
         let project = matches!(&fresh, Target::Item(i) if scanner.is_in_project(&i.rule)).then(|| path.parent()).flatten();

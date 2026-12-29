@@ -8,6 +8,13 @@ contains = ["pyvenv.cfg"]
 git_ignored = true
 pinned_by = ["uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock", "requirements*.txt"]
 restore = "Create the environment again and install the project's packages"
+wake = [
+    { with = ["uv.lock"], run = ["uv sync --frozen"] },
+    { with = ["poetry.lock"], run = ["poetry install"] },
+    { with = ["pdm.lock"], run = ["pdm sync"] },
+    { with = ["Pipfile.lock"], run = ["pipenv sync"] },
+    { with = ["requirements.txt"], run = ["{python} -m venv {folder}", "{folder}/{scripts}/python -m pip install -r requirements.txt"] },
+]
 
 [[rule]]
 id = "python-tool-caches"

@@ -90,12 +90,44 @@ enum Command {
         #[arg(long)]
         stop: bool,
     },
+    /// Strip a project to its source: everything a build or an install makes again. Asks first.
+    /// Without a folder, list the projects that are asleep
+    Sleep {
+        project: Option<PathBuf>,
+        /// Show the list and stop
+        #[arg(long, conflicts_with = "yes")]
+        dry_run: bool,
+        /// Do not ask first
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Bring a project back by running its package manager. Shows the commands, and asks the first time
+    Wake {
+        project: PathBuf,
+        /// Do not ask first
+        #[arg(long)]
+        yes: bool,
+    },
+    /// For coding agents and scripts: say that you are done with a worktree
+    #[command(subcommand)]
+    Worktree(WorktreeCommand),
     /// Show what was removed before
     History,
     /// Explain what Byebytes thinks a folder is, and why
     Why { folder: PathBuf },
     /// List the rules
     Rules,
+}
+
+#[derive(Subcommand)]
+enum WorktreeCommand {
+    /// Put a finished worktree on hold, without asking. Fails, and changes nothing, if it still holds work
+    Done {
+        folder: PathBuf,
+        /// Only say whether it is finished
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -138,6 +170,9 @@ fn run(command: Command) -> Result<String, String> {
         Command::Restore { number } => clean::restore(&home, &var, number),
         Command::Drop { number, yes } => clean::drop_held(&home, &var, number, yes),
         Command::Keep { what, days, stop } => clean::keep(&rules, &home, &var, what.as_deref(), days, stop),
+        Command::Sleep { project, dry_run, yes } => clean::sleep(&scanner, &home, &var, project.as_deref(), dry_run, yes),
+        Command::Wake { project, yes } => clean::wake(&scanner, &home, &var, &project, yes),
+        Command::Worktree(WorktreeCommand::Done { folder, dry_run }) => clean::worktree_done(&scanner, &home, &var, &folder, dry_run),
         Command::History => clean::history(&home, &var),
         Command::Why { folder } => why(&scanner, &folder),
         Command::Rules => {

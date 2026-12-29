@@ -289,14 +289,35 @@ impl<'a> Scanner<'a> {
         if real_path(&tree.path).as_ref() != Some(&tree.path) {
             return Err("is no longer there".into());
         }
-        let walked = walk::walk(self.rules, &self.home, std::slice::from_ref(&tree.path), &Progress::default());
-        let inside: HashSet<PathBuf> = self.check_git(walked.candidates, &mut vec![]).into_iter().map(|i| i.path).collect();
-        let mut fresh = worktree::inspect(&walked.repos, &inside, Some(&tree.path)).pop().ok_or("is no longer a worktree")?;
+        let (mut fresh, _) = self.look_at_worktree(&tree.path).ok_or("is no longer a worktree")?;
         if !fresh.finished {
             return Err(fresh.reasons.iter().map(|r| r.text()).collect::<Vec<_>>().join(", and "));
         }
         fresh.size = self.measure_one(&tree.path)?.size;
         Ok(fresh)
+    }
+
+    /// One worktree by itself, and what a build makes again inside it. Nothing when the folder is
+    /// not a worktree, such as a repo's main folder.
+    pub fn worktree(&self, path: &Path) -> Option<Report> {
+        let (tree, items) = self.look_at_worktree(&real_path(path)?)?;
+        Some(Report { items: items.iter().filter_map(|i| self.check_item(i).ok()).collect(), worktrees: vec![tree], ..Report::default() })
+    }
+
+    /// Everything in one project, without the places that all projects share.
+    pub fn project(&self, path: &Path) -> Option<Report> {
+        let walked = walk::walk(self.rules, &self.home, &[real_path(path)?], &Progress::default());
+        let mut left_alone = vec![];
+        let items = self.check_git(walked.candidates, &mut left_alone);
+        Some(Report { items: items.iter().filter_map(|i| self.check_item(i).ok()).collect(), left_alone, ..Report::default() })
+    }
+
+    fn look_at_worktree(&self, path: &Path) -> Option<(Worktree, Vec<Item>)> {
+        let walked = walk::walk(self.rules, &self.home, &[path.to_owned()], &Progress::default());
+        let items = self.check_git(walked.candidates, &mut vec![]);
+        let inside: HashSet<PathBuf> = items.iter().map(|i| i.path.clone()).collect();
+        let tree = worktree::inspect(&walked.repos, &inside, Some(path)).pop()?;
+        Some((tree, items))
     }
 
     pub fn group_of(&self, rule: &str) -> Option<Group> {
@@ -306,6 +327,11 @@ impl<'a> Scanner<'a> {
     /// The programs that can make something again.
     pub fn made_by(&self, rule: &str) -> &[String] {
         self.rules.rules().iter().find(|r| r.id == rule).map_or(&[], |r| &r.made_by)
+    }
+
+    /// The commands that download something again, for a person who asks for it.
+    pub fn wake(&self, rule: &str) -> &[bb_rules::Wake] {
+        self.rules.rules().iter().find(|r| r.id == rule).map_or(&[], |r| &r.wake)
     }
 
     /// Whether only the tool that made something may remove it.

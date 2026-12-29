@@ -10,12 +10,15 @@ set -uo pipefail
 
 [ "${BYEBYTES_THROWAWAY:-}" = yes ] || { echo "This removes real caches. Read the top of this file first." >&2; exit 2; }
 [ $# -ge 2 ] || { echo "Which tools?" >&2; exit 2; }
-byebytes=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+program=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 shift
 work=$HOME/byebytes-real
 list=$work/list.txt problems=$work/problems.txt
 rm -rf "$work"
 mkdir -p "$work/bin" && touch "$list" "$problems"
+# A copy, because it will find the folder it was built in, and remove that too.
+byebytes=$work/bin/byebytes
+[ -f "$program" ] && cp "$program" "$byebytes" || cp "$program.exe" "$byebytes.exe" || exit 2
 export PATH="$work/bin:$PATH" CI=1 DO_NOT_TRACK=1
 case "$(uname -s)" in Darwin) system=macos ;; Linux) system=linux ;; *) system=windows ;; esac
 local_data=$([ $system = windows ] && cygpath -u "$LOCALAPPDATA")
@@ -37,7 +40,7 @@ has() {
   elif ! "$byebytes" why "$2" > "$work/why.txt" 2>&1 || ! grep -qF "($1): yes" "$work/why.txt"; then
     echo "$tool: $1 does not know $2" | tee -a "$problems"
     cat "$work/why.txt"
-    ls -A "$2" | head -20
+    find "$2" -maxdepth 4 | head -20
   else
     echo "  $1 knows $2"
     echo "$1|$(cd "$2" && pwd)" >> "$list"
@@ -77,6 +80,8 @@ make_all "$@"
 cp "$list" "$work/first.txt"
 
 echo "---- Remove it with Byebytes"
+# It leaves anything that changed in the last minute.
+sleep 65
 only=()
 for rule in $(cut -d'|' -f1 "$list" | sort -u); do only+=(--only "$rule"); done
 "$byebytes" clean --yes --downloads --look "${only[@]}" | tail -40

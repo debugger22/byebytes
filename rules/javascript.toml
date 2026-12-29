@@ -8,6 +8,12 @@ contains = [".package-lock.json", ".modules.yaml", ".yarn-integrity", ".yarn-sta
 git_ignored = true
 pinned_by = ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"]
 restore = "Install with the package manager the project uses"
+wake = [
+    { with = ["pnpm-lock.yaml"], run = ["pnpm install --frozen-lockfile"] },
+    { with = ["bun.lock", "bun.lockb"], run = ["bun install --frozen-lockfile"] },
+    { with = ["yarn.lock"], run = ["yarn install"] },
+    { with = ["package-lock.json", "npm-shrinkwrap.json"], run = ["npm ci"] },
+]
 
 [[rule]]
 id = "nextjs"

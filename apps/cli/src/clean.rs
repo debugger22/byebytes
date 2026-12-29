@@ -6,7 +6,7 @@ use bb_engine::{
     bb_store::{Keep, Until, now},
 };
 use bb_rules::{Group, RuleSet};
-use bb_scan::{Scanner, real_path};
+use bb_scan::{Reason, Scanner, real_path};
 use clap::Args;
 use std::{
     collections::BTreeMap,
@@ -51,6 +51,9 @@ pub struct Options {
     /// Stop when this much is free again.
     #[arg(skip)]
     enough: Option<u64>,
+    /// Strip this one project to its source, and remember that.
+    #[arg(skip)]
+    sleep: Option<PathBuf>,
 }
 
 impl Options {
@@ -68,7 +71,12 @@ impl Options {
             dry_run: false,
             yes,
             enough: Some(size),
+            sleep: None,
         }
+    }
+
+    fn sleep(project: PathBuf, dry_run: bool, yes: bool) -> Self {
+        Self { folders: vec![project.clone()], enough: None, dry_run, sleep: Some(project), ..Self::need(0, yes) }
     }
 }
 
@@ -138,7 +146,10 @@ pub fn clean(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, options: Options)
     }
 
     let roots = if inside.is_empty() { vec![home.to_owned()] } else { inside };
-    let report = with_progress(|progress| scanner.scan(&roots, progress));
+    let report = match &options.sleep {
+        Some(project) => scanner.project(project).ok_or("could not look at it")?,
+        None => with_progress(|progress| scanner.scan(&roots, progress)),
+    };
     let plan = engine.plan(&report, &choice, scanner).map_err(|e| e.to_string())?;
     let list = describe(&plan, home, paint);
     if plan.entries.is_empty() {
@@ -166,7 +177,7 @@ pub fn clean(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, options: Options)
     }
 
     let (mut removed, mut held, mut until, mut left) = (0, 0, None, vec![]);
-    engine
+    let cleanup = engine
         .run(&plan, scanner, |entry, outcome| match outcome {
             Outcome::Removed { frees } => removed += frees,
             Outcome::Held { frees, until: end, .. } => {
@@ -185,10 +196,123 @@ pub fn clean(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, options: Options)
     if removed > 0 || held == 0 {
         let _ = writeln!(out, "Freed {}.", bytes(removed));
     }
+    if let Some(project) = options.sleep.filter(|_| removed > 0) {
+        engine.store().put_to_sleep(&project, cleanup).map_err(|e| e.to_string())?;
+        let name = short(&project, home);
+        let _ = writeln!(out, "{name} is asleep. `byebytes wake {name}` brings it back.");
+    }
     if let Some(end) = until {
         let _ = writeln!(out, "Put {} on hold until {}. Until then, `byebytes held` lists it and `byebytes restore` puts it back.", bytes(held), date(end));
     }
     Ok(out)
+}
+
+/// Strip a project to its source, or list the ones that are.
+pub fn sleep(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, folder: Option<&Path>, dry_run: bool, yes: bool) -> Result<String, String> {
+    let Some(folder) = folder else {
+        let all = open(home, var)?.store().asleep().map_err(|e| e.to_string())?;
+        if all.is_empty() {
+            return Ok("No project is asleep.\n".into());
+        }
+        return Ok(all.iter().map(|a| format!("{:>9}  {}  since {}\n", bytes(a.freed), short(&a.project, home), date(a.since))).collect());
+    };
+    let path = project(home, folder)?;
+    clean(scanner, home, var, Options::sleep(path, dry_run, yes))
+}
+
+/// Only a real project can sleep, and never the home folder, even when it is a Git repo itself.
+fn project(home: &Path, folder: &Path) -> Result<PathBuf, String> {
+    let path = real_path(folder).filter(|f| f.is_dir()).ok_or_else(|| format!("{} is not a folder", folder.display()))?;
+    let home = real_path(home).unwrap_or_else(|| home.to_owned());
+    if home.starts_with(&path) || !path.ancestors().take_while(|a| *a != home).any(|a| a.join(".git").exists()) {
+        return Err(format!("{} is not a project in a Git repo", short(&path, &home)));
+    }
+    Ok(path)
+}
+
+/// Download again what a project needs, with its own package manager.
+pub fn wake(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, folder: &Path, yes: bool) -> Result<String, String> {
+    let path = project(home, folder)?;
+    let name = short(&path, home);
+    let engine = open(home, var)?;
+    let store = engine.store();
+    let needs = engine.steps(&path, scanner).map_err(|e| e.to_string())?;
+    let mut out = String::new();
+    for gone in &needs.unknown {
+        let _ = writeln!(out, "Nothing says how to bring back {}.", short(gone, home));
+    }
+    if needs.steps.is_empty() {
+        store.woke(&path).map_err(|e| e.to_string())?;
+        return Ok(out + &format!("{name} needs no downloads. Your next build makes the rest.\n"));
+    }
+    let commands = needs.commands();
+    if !yes && !store.is_agreed(&path, &commands).map_err(|e| e.to_string())? {
+        println!("{name} comes back with:\n");
+        for step in &needs.steps {
+            println!("  {}  in {}", step.text, short(&step.folder, home));
+        }
+        println!("\nThese also run the project's own scripts, which can do anything you can. Byebytes asks only once, unless they change.\n");
+        if !agreed(&format!("Run {}?", many(needs.steps.len(), "command"))) {
+            return Ok("Nothing was changed. To run them without a question, add --yes.\n".into());
+        }
+    }
+    store.agree(&path, &commands).map_err(|e| e.to_string())?;
+    // An install can take long, and a cleanup elsewhere must not wait for it.
+    drop(engine);
+    for step in &needs.steps {
+        let place = short(&step.folder, home);
+        eprintln!("Running {} in {place}", step.text);
+        let status =
+            bb_engine::wake::command(step, home).map_err(|e| format!("{name} {e}"))?.status().map_err(|e| format!("{} did not start: {e}", step.text))?;
+        if !status.success() {
+            return Err(format!("{} did not work, so {name} is not complete. Fix it, then run `byebytes wake {name}` again", step.text));
+        }
+    }
+    open(home, var)?.store().woke(&path).map_err(|e| e.to_string())?;
+    Ok(out + &format!("{name} is awake. Your next build makes the rest.\n"))
+}
+
+/// Someone is done with a worktree. If it holds no work, remove its build files and put the rest on
+/// hold. Nobody is asked, because calling this is the answer.
+pub fn worktree_done(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, folder: &Path, dry_run: bool) -> Result<String, String> {
+    let path = real_path(folder).filter(|f| f.is_dir()).ok_or_else(|| format!("{} is not a folder", folder.display()))?;
+    let name = short(&path, home);
+    let report = scanner.worktree(&path).ok_or_else(|| format!("{name} is not a worktree that `git worktree add` made, so it was left alone"))?;
+    let tree = report.worktrees.first().ok_or("could not look at it")?;
+    if !tree.finished {
+        let mut why = tree.reasons.iter().map(|r| r.text()).collect::<Vec<_>>().join(", and ");
+        if !tree.examples.is_empty() {
+            let _ = write!(why, ": {}", tree.examples.join(", "));
+        }
+        if tree.reasons.contains(&Reason::InUse) {
+            why += ". Leave the folder first, and run this from somewhere else";
+        }
+        return Err(format!("{name} was left alone. It {why}"));
+    }
+    if dry_run {
+        return Ok(format!("{name} is finished. Nothing in it would be lost. Nothing was changed.\n"));
+    }
+    let mut engine = open(home, var)?;
+    let choice = Choice { worktrees: true, done: true, ..Choice::default() };
+    let plan = engine.plan(&report, &choice, scanner).map_err(|e| e.to_string())?;
+    if plan.kept.contains(&path) {
+        return Err(format!("{name} was left alone. It is on your Keep list"));
+    }
+    let (mut freed, mut held, mut problem) = (0, None, None);
+    engine
+        .run(&plan, scanner, |entry, outcome| match outcome {
+            Outcome::Removed { frees } => freed += frees,
+            Outcome::Held { id, frees, until } => held = Some((*id, *frees, *until)),
+            // Build files that had to stay go on hold with everything else.
+            Outcome::Skipped { reason } | Outcome::Unfinished { reason } if entry.target.path() == path => problem = Some(reason.clone()),
+            Outcome::Skipped { .. } | Outcome::Unfinished { .. } => {}
+        })
+        .map_err(|e| e.to_string())?;
+    let removed = if freed > 0 { format!("Freed {} of build files in it.\n", bytes(freed)) } else { String::new() };
+    let Some((id, frees, until)) = held else {
+        return Err(format!("{name} was left alone. It {}\n{removed}", problem.unwrap_or_else(|| "could not be checked again".into())));
+    };
+    Ok(format!("{removed}Put {name} on hold until {}, {}. `byebytes restore {id}` puts it back.\n", date(until), bytes(frees)))
 }
 
 fn question(plan: &Plan) -> String {

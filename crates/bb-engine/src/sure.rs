@@ -1,12 +1,9 @@
 //! What is safe enough to remove in one click, or without anyone looking.
 
+use crate::programs;
 use bb_rules::Group;
 use bb_scan::Item;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    time::UNIX_EPOCH,
-};
+use std::{fs, path::Path, time::UNIX_EPOCH};
 
 const DAY: u64 = 24 * 60 * 60;
 /// How long nobody must have worked on the project.
@@ -41,7 +38,7 @@ pub fn why_not(item: &Item, made_by: &[String], home: &Path, removed: Option<u64
             return Some("came back soon after the last cleanup, so it is still used");
         }
     }
-    (!made_by.iter().any(|program| is_installed(program, &item.path, home))).then_some("needs a program that was not found")
+    (!made_by.iter().any(|program| programs::is_there(program, &item.path, home))).then_some("needs a program that was not found")
 }
 
 /// The last sign of work on the project around something: a commit, a checkout, or a changed file
@@ -59,24 +56,4 @@ fn last_work(path: &Path, home: &Path) -> Option<u64> {
     }
     // Shared places, such as Xcode's, are not in a project. Files beside them say nothing.
     None
-}
-
-/// Whether a program is installed, or comes with the project as `gradlew` does. The background
-/// agent has almost no `PATH`, so the usual places are looked at too.
-fn is_installed(program: &str, near: &Path, home: &Path) -> bool {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let usual = [".cargo/bin", ".local/bin", ".bun/bin", ".deno/bin", ".volta/bin", ".local/share/mise/shims", ".asdf/shims", "scoop/shims"];
-    let mut places: Vec<PathBuf> = std::env::split_paths(&path).filter(|p| p.is_absolute()).chain(usual.iter().map(|p| home.join(p))).collect();
-    places.extend(
-        ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/home/linuxbrew/.linuxbrew/bin", r"C:\Program Files\nodejs", r"C:\Program Files\Git\bin"]
-            .map(PathBuf::from),
-    );
-    places.extend(near.ancestors().skip(1).take_while(|a| *a != home).take(8).map(Path::to_owned));
-    // Each version has its own folder, as with nvm and fnm.
-    for versions in [".nvm/versions/node", ".local/share/fnm/node-versions", ".pyenv/versions"] {
-        places
-            .extend(fs::read_dir(home.join(versions)).into_iter().flatten().flatten().flat_map(|e| [e.path().join("bin"), e.path().join("installation/bin")]));
-    }
-    let endings: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".bat"] } else { &[""] };
-    places.iter().any(|p| endings.iter().any(|end| p.join(format!("{program}{end}")).is_file()))
 }

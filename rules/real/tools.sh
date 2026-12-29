@@ -267,7 +267,7 @@ tool_elm() {
   project elm elm-stuff node_modules
   [ -f package.json ] || npm init -y
   npm install elm
-  [ -f elm.json ] || yes | npx elm init
+  [ -f elm.json ] || echo y | npx elm init
   printf 'module Main exposing (main)\n\nimport Html\n\n\nmain =\n    Html.text "hi"\n' > src/Main.elm
   npx elm make src/Main.elm --output=main.js
 }
@@ -593,7 +593,7 @@ tool_android() {
   project android
   local manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
   # The rules look where Android Studio puts it, or where ANDROID_HOME says.
-  yes | "$manager" 'system-images;android-34;default;x86_64'
+  { yes || true; } | "$manager" 'system-images;android-34;default;x86_64'
   mkdir -p app && cd app
   if [ ! -f settings.gradle.kts ]; then
     printf 'pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }\ndependencyResolutionManagement { repositories { google(); mavenCentral() } }\n' > settings.gradle.kts
@@ -664,7 +664,8 @@ tool_rust() {
   [ -f Cargo.toml ] || cargo init --name app
   cargo add itoa
   cargo add --git https://github.com/dtolnay/ryu ryu
-  cargo build
+  # The next project here gives all projects one shared folder.
+  CARGO_TARGET_DIR=target cargo build
   [ $system = windows ] || rustup toolchain install 1.80.0 --profile minimal
 }
 left_rust() {
@@ -738,6 +739,7 @@ left_vscode() {
 
 tool_homebrew() {
   project homebrew
+  command -v brew || ln -s /home/linuxbrew/.linuxbrew/bin/brew "$work/bin/brew"
   brew fetch --force jq
 }
 left_homebrew() { has homebrew-cache "$cache/Homebrew"; }

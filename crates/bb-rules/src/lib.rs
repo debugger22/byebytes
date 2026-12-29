@@ -1,7 +1,8 @@
 //! Cleaning rules: what they look like, and the checks every rule must pass.
 //!
-//! A rule is data. It can name folders and the evidence that proves what they are, but it cannot
-//! run anything. `RuleSet::parse` refuses a rule that relies on a folder's name alone.
+//! A rule is data. It can name folders and the evidence that proves what they are, but removing one
+//! never runs anything. `RuleSet::parse` refuses a rule that relies on a folder's name alone. The
+//! only programs a rule can name are package managers, for a person who wakes a project.
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -31,6 +32,22 @@ pub enum Setting {
     /// `CARGO_TARGET_DIR`, or `build.target-dir` in Cargo's own config.
     CargoTargetDir,
 }
+
+/// How `byebytes wake` downloads something again. It is shown to a person before it first runs.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wake {
+    /// Any of these, beside the folder or in a parent folder. It runs where the file is.
+    pub with: Vec<String>,
+    /// Programs and their words, one after the other. No shell reads them. `{python}` is the
+    /// system's Python, `{folder}` the folder's name, and `{scripts}` is `bin`, or `Scripts` on
+    /// Windows.
+    pub run: Vec<String>,
+}
+
+/// What a rule may start.
+const INSTALLERS: &[&str] =
+    &["bun", "bundle", "composer", "mix", "npm", "pdm", "pipenv", "pnpm", "pod", "poetry", "terraform", "uv", "yarn", "{python}", "{folder}/{scripts}/python"];
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -87,6 +104,9 @@ pub struct Rule {
     pub tool_only: bool,
     /// How to get it back, in words or as a command to show. Never run.
     pub restore: String,
+    /// How to get it back when a person wakes the project. The first one that fits counts.
+    #[serde(default)]
+    pub wake: Vec<Wake>,
 }
 
 impl Rule {
@@ -202,6 +222,19 @@ impl RuleSet {
             let inside = |p: &String| Path::new(p).components().any(|c| !matches!(c, Component::Normal(_)));
             if rule.contains.iter().chain(&rule.look_if).any(inside) || rule.beside.iter().any(|p| p.contains(['/', '\\'])) {
                 return fail("evidence must stay inside or beside the folder");
+            }
+            if !rule.wake.is_empty() && (!by_name || rule.group != Group::Download) {
+                return fail("only something that is downloaded into a project can be woken");
+            }
+            let safe = |c: char| c.is_ascii_alphanumeric() || "-_.={}/".contains(c);
+            for wake in &rule.wake {
+                if wake.with.is_empty() || wake.with.iter().any(|f| f.is_empty() || f.contains(['/', '\\', '*'])) {
+                    return fail("wake needs exact file names");
+                }
+                let runs = |line: &String| line.split(' ').next().is_some_and(|p| INSTALLERS.contains(&p)) && line.chars().all(|c| c == ' ' || safe(c));
+                if wake.run.is_empty() || !wake.run.iter().all(runs) {
+                    return fail("wake can only start a package manager, with plain words");
+                }
             }
             if rule.at.values().flatten().any(|p| p.contains("..") || !(p.starts_with('~') || p.starts_with("${"))) {
                 return fail("places must start with ~ or a ${VARIABLE}, and cannot use ..");
@@ -326,6 +359,16 @@ mod tests {
         ] {
             assert!(rule(&format!("{ok}{bad}")).is_err(), "{bad}");
         }
+        let wake = |with: &str, run: &str| {
+            let text = format!("[[rule]]\nid = \"x\"\nname = \"X\"\ngroup = \"download\"\nrestore = \"x\"\nfolder = [\"a\"]\n{ok}");
+            RuleSet::parse(&format!("{text}wake = [{{ with = [\"{with}\"], run = [\"{run}\"] }}]"))
+        };
+        assert!(wake("package-lock.json", "npm ci").is_ok());
+        for bad in ["rm -rf x", "sh -c x", "npm ci; rm x", "npm ci && x", "npm $(x)", "", " npm ci", "./npm ci"] {
+            assert!(wake("package-lock.json", bad).is_err(), "{bad}");
+        }
+        assert!(wake("../x", "npm ci").is_err());
+        assert!(rule(&format!("folder = [\"a\"]\n{ok}wake = [{{ with = [\"a\"], run = [\"npm ci\"] }}]")).is_err(), "a build makes this again");
     }
 
     #[test]

@@ -8,6 +8,7 @@ contains = ["providers", "modules"]
 git_ignored = true
 pinned_by = [".terraform.lock.hcl"]
 restore = "terraform init, with the same backend options as before"
+wake = [{ with = [".terraform.lock.hcl"], run = ["terraform init -input=false"] }]
 
 [[rule]]
 id = "cdk-out"

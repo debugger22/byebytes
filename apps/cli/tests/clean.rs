@@ -82,6 +82,9 @@ impl Setup {
                 command.env(name, value);
             }
         }
+        // Made-up programs come first, so no test ever starts a real package manager.
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        command.env("PATH", std::env::join_paths(std::iter::once(self.base.join("bin")).chain(std::env::split_paths(&path))).unwrap());
         command.env("HOME", &home).env("USERPROFILE", &home).env("BYEBYTES_ONLY_INSIDE", &self.base).env("BYEBYTES_STOP_AT", stop_at);
         if let Some(text) = input {
             use std::io::Write;
@@ -376,4 +379,126 @@ fn the_window_gets_what_it_ticked() {
     assert!(lines.len() == 2 && lines[0]["removed"]["frees"].as_u64().unwrap() > 0 && lines[1]["held"].is_object(), "{text}");
     assert!(!s.app().join("target").exists() && !s.tree().exists());
     s.check_project();
+}
+
+/// What a coding agent calls when it is finished.
+#[test]
+fn an_agent_can_only_give_up_a_worktree_without_work() {
+    let s = Setup::new();
+    let tree = s.tree();
+    let done = |more: &[&str]| s.run("", &[&["worktree", "done", tree.to_str().unwrap()][..], more].concat());
+    let stays = |why: &str| {
+        let before = git(&tree, &["status", "--porcelain", "--ignored"]);
+        let (code, text) = done(&[]);
+        assert!(code != 0 && text.contains("left alone") && text.contains(why), "{why}: {text}");
+        assert_eq!(git(&tree, &["status", "--porcelain", "--ignored"]), before);
+        assert!(s.held().is_empty());
+    };
+    write(&tree.join("target/CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55");
+    write(&tree.join("target/debug/app"), "a program");
+
+    // Work of every kind keeps it, and nothing in it is touched, not even the build files.
+    fs::write(tree.join("idea.txt"), "new").unwrap();
+    stays("new files that are not in Git: idea.txt");
+    git(&tree, &["add", "."]);
+    stays("uncommitted changes: idea.txt");
+    git(&tree, &["commit", "-qm", "an idea"]);
+    fs::write(tree.join(".gitignore"), "target/\n.env\n").unwrap();
+    git(&tree, &["commit", "-qam", "ignore it"]);
+    fs::write(tree.join(".env"), "SECRET=1").unwrap();
+    stays("ignored files that may matter: .env");
+    fs::remove_file(tree.join(".env")).unwrap();
+    git(&tree, &["checkout", "-q", "--detach"]);
+    git(&tree, &["commit", "-q", "--allow-empty", "-m", "only here"]);
+    stays("commits that are nowhere else");
+    git(&tree, &["checkout", "-q", "done"]);
+    s.ok(&["keep", tree.to_str().unwrap()]);
+    stays("Keep list");
+    s.ok(&["keep", "--stop", tree.to_str().unwrap()]);
+    let mut open = Command::new("git").arg("-C").arg(&tree).args(["cat-file", "--batch"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    stays("run this from somewhere else");
+    open.kill().unwrap();
+    open.wait().unwrap();
+
+    // The repo itself is never a worktree.
+    let (code, text) = s.run("", &["worktree", "done", s.app().to_str().unwrap()]);
+    assert!(code != 0 && text.contains("is not a worktree"), "{text}");
+
+    // The commits a moment ago do not matter once everything is committed.
+    assert!(done(&["--dry-run"]).1.contains("is finished"));
+    assert!(tree.join("target/debug/app").exists());
+    let (code, text) = done(&[]);
+    assert!(code == 0 && text.contains("on hold until") && text.contains("build files"), "{text}");
+    assert!(!tree.exists());
+    s.ok(&["restore", text.split("restore ").nth(1).unwrap().split('`').next().unwrap()]);
+    assert_eq!(fs::read_to_string(tree.join("idea.txt")).unwrap(), "new");
+    assert!(!tree.join("target").exists());
+    s.check_project();
+}
+
+/// Strip a project to its source, then bring it back with a made-up `npm`.
+#[test]
+fn a_project_sleeps_and_wakes() {
+    let s = Setup::new();
+    let app = s.app();
+    let name = app.to_str().unwrap();
+    let npm = s.base.join(if cfg!(windows) { "bin/npm.cmd" } else { "bin/npm" });
+    let script = if cfg!(windows) {
+        "@if not \"%1\"==\"ci\" exit /b 3\r\n@if exist broken exit /b 4\r\n@mkdir node_modules\r\n@echo {}> node_modules\\.package-lock.json\r\n"
+    } else {
+        "#!/bin/sh\n[ \"$*\" = ci ] || exit 3\n[ ! -e broken ] || exit 4\nmkdir node_modules && echo '{}' > node_modules/.package-lock.json\n"
+    };
+    write(&npm, script);
+    #[cfg(unix)]
+    fs::set_permissions(&npm, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let installed = app.join("node_modules/.package-lock.json");
+    write(&app.join("package.json"), "{}");
+    write(&app.join("package-lock.json"), "{}");
+    write(&app.join(".gitignore"), "target/\nnode_modules/\nbroken\n");
+    git(&app, &["add", "."]);
+    git(&app, &["commit", "-qm", "an npm project"]);
+    write(&installed, "{}");
+    let source = git(&app, &["ls-files", "-s"]);
+
+    assert!(s.ok(&["sleep"]).contains("No project is asleep"));
+    let text = s.ok(&["sleep", name]);
+    assert!(text.contains("node_modules") && text.contains("target") && text.contains("Nothing was changed"), "{text}");
+    assert!(installed.exists());
+    for not_a_project in [s.base.join("home"), s.base.join("home/code"), s.base.clone()] {
+        assert_ne!(s.run("", &["sleep", not_a_project.to_str().unwrap(), "--yes"]).0, 0, "{}", not_a_project.display());
+    }
+
+    let text = s.ok(&["sleep", name, "--yes"]);
+    assert!(text.contains("is asleep"), "{text}");
+    assert!(!app.join("node_modules").exists() && !app.join("target").exists());
+    assert_eq!(git(&app, &["ls-files", "-s"]), source);
+    assert_eq!(git(&app, &["status", "--porcelain", "--ignored"]), "");
+    assert!(s.ok(&["sleep"]).contains("app"));
+
+    // The first time it only shows what it would run.
+    let text = s.ok(&["wake", name]);
+    assert!(text.contains("npm ci") && text.contains("Nothing was changed"), "{text}");
+    assert!(!app.join("node_modules").exists());
+    // An install that fails leaves it asleep.
+    write(&app.join("broken"), "");
+    let (code, text) = s.run("", &["wake", name, "--yes"]);
+    assert!(code != 0 && text.contains("did not work"), "{text}");
+    assert!(s.ok(&["sleep"]).contains("app"));
+    fs::remove_file(app.join("broken")).unwrap();
+    // The same command was agreed to, so there is no question any more.
+    assert!(s.ok(&["wake", name]).contains("is awake"));
+    assert!(installed.exists());
+    assert!(s.ok(&["sleep"]).contains("No project is asleep"));
+    assert!(s.ok(&["wake", name]).contains("needs no downloads"));
+
+    // Another package manager is another question.
+    make_old(&installed, 1);
+    s.ok(&["sleep", name, "--yes"]);
+    fs::rename(app.join("package-lock.json"), app.join("yarn.lock")).unwrap();
+    let text = s.ok(&["wake", name]);
+    assert!(text.contains("yarn install") && text.contains("Nothing was changed"), "{text}");
+    // Someone who installs it by hand wakes it too.
+    write(&installed, "{}");
+    assert!(s.ok(&["sleep"]).contains("No project is asleep"));
 }

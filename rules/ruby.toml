@@ -7,6 +7,9 @@ contains = ["ruby/*/specifications"]
 git_ignored = true
 pinned_by = ["Gemfile.lock"]
 restore = "bundle install"
+wake = [
+    { with = ["Gemfile.lock"], run = ["bundle install"] },
+]
 
 [[rule]]
 id = "rails-cache"

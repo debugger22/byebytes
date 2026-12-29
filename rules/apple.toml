@@ -78,6 +78,9 @@ contains = ["Manifest.lock", "Pods.xcodeproj"]
 git_ignored = true
 pinned_by = ["Podfile.lock"]
 restore = "pod install"
+wake = [
+    { with = ["Podfile.lock"], run = ["pod install"] },
+]
 
 [[rule]]
 id = "cocoapods-cache"

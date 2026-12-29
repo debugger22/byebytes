@@ -289,7 +289,7 @@ fn chosen(scanner: &Scanner<'_>, home: &Path, var: Var<'_>) -> Result<String, St
             Outcome::Skipped { reason } | Outcome::Unfinished { reason } => Line::Left { path, reason: reason.clone() },
         });
     });
-    run.map(|()| String::new()).map_err(|e| e.to_string())
+    run.map(|_| String::new()).map_err(|e| e.to_string())
 }
 
 fn folders(home: &Path, settings: &Settings) -> Vec<PathBuf> {

@@ -8,6 +8,9 @@ contains = ["composer/installed.json"]
 git_ignored = true
 pinned_by = ["composer.lock"]
 restore = "composer install"
+wake = [
+    { with = ["composer.lock"], run = ["composer install"] },
+]
 
 [[rule]]
 id = "composer-cache"
