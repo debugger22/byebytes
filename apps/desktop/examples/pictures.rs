@@ -66,6 +66,11 @@ fn main() {
             s.waking = Some(Waking { project: at("storefront"), ask: Some(Needs { steps, ..Needs::default() }), says: String::new() });
             s.topic = Topic::Asleep;
         }),
+        ("news", |s, _, cx| {
+            s.go(Page::Clean, cx);
+            s.known.newer = bb_store::Version::parse("0.2.0").ok();
+            s.known.waiting = s.model.kinds.iter().take(3).flat_map(|k| k.rules.clone()).collect();
+        }),
         ("keep", |s, _, cx| s.go(Page::Keep, cx)),
         ("worktrees", |s, _, cx| s.go(Page::Worktrees, cx)),
         ("stats", |s, _, cx| {

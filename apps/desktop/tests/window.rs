@@ -348,6 +348,36 @@ fn an_empty_computer_is_not_a_problem(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_update_is_told_about_and_its_rules_wait(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let env = common::made_up_computer(temp.path(), true);
+    {
+        let store = env.store().unwrap();
+        store.set_newest(&bb_store::Version::new(99, 0, 0)).unwrap();
+        bb_engine::meet(&store, &env.rules).unwrap();
+        // As if the version before this one had only shown Rust's build folders.
+        let reach = r#"{"group":"look","folder":["target"]}"#.into();
+        store.meet(&[bb_store::Met { rule: "rust-target".into(), reach, waits: false }]).unwrap();
+    }
+    let mut screen = Screen::open(env.clone(), cx);
+    screen.must_say("Byebytes 99.0.0 is out.");
+    screen.must_say("New since the last version: Rust target folders. Nothing there is cleaned by itself until you allow it.");
+    screen.use_control("See what is new");
+    assert_eq!(screen.cx.opened_url().unwrap(), "https://github.com/debugger22/byebytes/releases/tag/v99.0.0");
+
+    screen.use_control("Decide");
+    let page = screen.shell.read_with(screen.cx, |s, _| s.page);
+    assert_eq!(page, Page::Keep);
+    assert_eq!(env.store().unwrap().settings().unwrap().ask, ["rust-target"]);
+    screen.use_control("Clean");
+    screen.settle();
+    assert!(env.store().unwrap().settings().unwrap().ask.is_empty());
+    screen.go(Page::Clean);
+    screen.must_say("Byebytes 99.0.0 is out.");
+    assert!(!screen.says("New since the last version"));
+}
+
+#[gpui::test]
 fn any_size_of_window_can_be_drawn(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let mut screen = Screen::open(common::made_up_computer(temp.path(), true), cx);

@@ -21,6 +21,7 @@ pub use asleep::Asleep;
 pub use due::{last_due, next_cleanup, next_due};
 pub use met::Met;
 pub use newest::page;
+pub use semver::Version;
 pub use stats::{Cleanup, Records, Removed, Table, ask, export};
 pub use watch::{Alert, AlertKind, Every, Found, Scan, Settings};
 

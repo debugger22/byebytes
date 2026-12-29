@@ -112,7 +112,7 @@ impl Shell {
             Topic::Held => self.holds(cx),
             Topic::Asleep => self.sleepers(cx),
         });
-        page("clean-page", cx).child(div().flex().items_start().gap(px(40.)).max_w(px(1400.)).mx_auto().child(left).child(right))
+        page("clean-page", cx).children(self.news(cx)).child(div().flex().items_start().gap(px(40.)).max_w(px(1400.)).mx_auto().child(left).child(right))
     }
 
     fn groups(&self, cx: &Context<Self>) -> impl IntoElement {

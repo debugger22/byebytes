@@ -217,6 +217,7 @@ impl Shell {
             .child(
                 self.option("built-up", "When a lot can be cleaned safely, at most once a week", s.warn_built_up, cx, |s| s.warn_built_up = !s.warn_built_up),
             )
+            .child(self.option("updates", "When a newer version is out", s.updates, cx, |s| s.updates = !s.updates))
             .child(say("limit", "At most one message a day, unless the disk is almost full.").text_size(px(14.)).text_color(t.ink2))
             .when(self.agent == Some(true), |d| {
                 d.child(div().flex().pt(px(8.)).child(button("agent-off", "Stop running in the background", Look::Small, true, t, {

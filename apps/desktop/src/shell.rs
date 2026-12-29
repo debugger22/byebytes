@@ -144,12 +144,17 @@ pub struct Known {
     /// The scheduled cleanup that someone chose to skip.
     pub skipped: Option<u64>,
     pub last: Option<Cleanup>,
+    /// Rules from an update that nobody has decided about.
+    pub waiting: Vec<String>,
+    /// A version that is newer than this one.
+    pub newer: Option<bb_store::Version>,
 }
 
 impl Known {
     fn read(env: &Env) -> Result<Self, String> {
         let store = env.store()?;
         let text = |e: bb_store::Error| e.to_string();
+        bb_engine::meet(&store, &env.rules).map_err(text)?;
         Ok(Self {
             settings: store.settings().map_err(text)?,
             keeps: store.keeps().map_err(text)?,
@@ -157,6 +162,8 @@ impl Known {
             asleep: store.asleep().map_err(text)?,
             skipped: store.mark("skip").map_err(text)?,
             last: store.cleanups_since(0).map_err(text)?.pop(),
+            waiting: store.waiting().map_err(text)?,
+            newer: store.newer_than(env!("CARGO_PKG_VERSION")).map_err(text)?,
         })
     }
 
