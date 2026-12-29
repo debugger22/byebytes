@@ -7,6 +7,8 @@
 
 To try the builds without releasing, start the Release workflow by hand from the Actions tab.
 
+If the macOS ARM64 test fails with "not acquired by Runner", GitHub had no Apple silicon machine free. Re-run that job.
+
 ## macOS signing
 
 The workflow reads these secrets from the `release` environment, which only version tags can use.
