@@ -22,7 +22,7 @@ pub use due::{last_due, next_cleanup, next_due};
 pub use met::Met;
 pub use newest::page;
 pub use semver::Version;
-pub use stats::{Cleanup, Records, Removed, Table, ask, export};
+pub use stats::{Cleanup, Grown, Growth, Records, Removed, Table, ask, export};
 pub use watch::{Alert, AlertKind, Every, Found, Scan, Settings, Shade};
 
 /// Where one removal has got to.

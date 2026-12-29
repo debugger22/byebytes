@@ -1,6 +1,6 @@
 //! Numbers for people who like numbers. Nothing here changes the history.
 
-use crate::{Result, Store, number};
+use crate::{Found, Result, Store, number};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params, types::ValueRef};
 use std::{
     collections::HashMap,
@@ -13,6 +13,43 @@ const DAY: u64 = 24 * 60 * 60;
 /// How many rows one question may return, and how long it may take.
 const ROWS: usize = 200;
 const PATIENCE: Duration = Duration::from_secs(3);
+
+/// The least that counts as growth.
+const GROWTH: u64 = 1_000_000;
+
+/// What takes more space than at an earlier moment.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Growth {
+    /// The two scans that were compared.
+    pub from: u64,
+    pub to: u64,
+    /// How much less is free, if it is less and both scans wrote it down.
+    pub lost: Option<u64>,
+    /// How much more the folders take, all together.
+    pub more: u64,
+    /// The largest first.
+    pub folders: Vec<Grown>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Grown {
+    pub path: PathBuf,
+    pub rule: String,
+    pub name: String,
+    pub more: u64,
+}
+
+/// What takes more than before, largest first.
+fn compare(before: &[Found], after: Vec<Found>) -> Vec<Grown> {
+    let old: HashMap<&Path, u64> = before.iter().map(|f| (f.path.as_path(), f.used)).collect();
+    let mut all: Vec<Grown> = after
+        .into_iter()
+        .map(|f| Grown { more: f.used.saturating_sub(old.get(f.path.as_path()).copied().unwrap_or(0)), path: f.path, rule: f.rule, name: f.name })
+        .filter(|g| g.more >= GROWTH)
+        .collect();
+    all.sort_by(|a, b| b.more.cmp(&a.more).then_with(|| a.path.cmp(&b.path)));
+    all
+}
 
 /// What one rule removed in one hour.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -180,6 +217,17 @@ impl Store {
         })
     }
 
+    /// What takes more now than at that moment, or than in the oldest scan. `None` until there are two scans.
+    pub fn grown_since(&self, time: u64) -> Result<Option<Growth>> {
+        let (Some(last), Some(before)) = (self.last_scan()?, self.scan_before(time)?) else { return Ok(None) };
+        if last.id == before.id {
+            return Ok(None);
+        }
+        let folders = compare(&self.found(before.id)?, self.found(last.id)?);
+        let lost = before.free.zip(last.free).and_then(|(a, b)| a.checked_sub(b)).filter(|n| *n > 0);
+        Ok(Some(Growth { from: before.time, to: last.time, lost, more: folders.iter().map(|g| g.more).sum(), folders }))
+    }
+
     /// How much each rule's folders grow in a day, largest first. Empty until there is a day to
     /// compare.
     pub fn grows_back(&self, since: u64) -> Result<Vec<(String, u64)>> {
@@ -271,6 +319,21 @@ mod tests {
         store.add_scan(1000 + 2 * DAY, 1, 1, None, &[found(60)]).unwrap();
         store.add_scan(1000 + 3 * DAY, 1, 1, None, &[found(90)]).unwrap();
         assert_eq!(store.grows_back(0).unwrap(), [("r".into(), 30)]);
+    }
+
+    #[test]
+    fn growth_is_listed_largest_first() {
+        const MB: u64 = 1_000_000;
+        let (_temp, mut store, _) = store();
+        let one = |path: &str, used| Found { path: path.into(), rule: "r".into(), name: "x".into(), used, frees: 0, changed: None, sure: false };
+        assert_eq!(store.grown_since(0).unwrap(), None);
+        store.add_scan(1000, 1, 1, Some(500 * MB), &[one("/a", 5 * MB), one("/b", 9 * MB), one("/gone", 9 * MB)]).unwrap();
+        assert_eq!(store.grown_since(0).unwrap(), None, "one scan has nothing to be compared with");
+        store.add_scan(2000, 1, 1, Some(380 * MB), &[one("/a", 25 * MB), one("/b", 3 * MB), one("/new", 90 * MB), one("/tiny", 10)]).unwrap();
+        let grown = store.grown_since(0).unwrap().unwrap();
+        assert_eq!((grown.from, grown.to, grown.lost, grown.more), (1000, 2000, Some(120 * MB), 110 * MB));
+        assert_eq!(grown.folders.iter().map(|g| (g.path.to_str().unwrap(), g.more)).collect::<Vec<_>>(), [("/new", 90 * MB), ("/a", 20 * MB)]);
+        assert_eq!(store.grown_since(2000).unwrap(), None);
     }
 
     #[test]

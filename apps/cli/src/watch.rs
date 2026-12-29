@@ -13,7 +13,7 @@ use bb_engine::{
 use bb_scan::{Progress, Report, Scanner, real_path};
 use clap::{Args, Subcommand, ValueEnum};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::BTreeMap,
     fmt::Write as _,
     io::{BufRead as _, BufReader, Write as _},
     path::{Path, PathBuf},
@@ -129,42 +129,27 @@ pub fn grew(home: &Path, var: Var<'_>, days: u64) -> Result<String, String> {
     let engine = open(home, var)?;
     let store = engine.store();
     let text = |e: bb_engine::bb_store::Error| e.to_string();
-    let (last, before) = (store.last_scan().map_err(text)?, store.scan_before(now().saturating_sub(days * DAY)).map_err(text)?);
-    let (Some(last), Some(before)) = (last, before) else {
-        return Ok("There is nothing to compare yet. The background agent looks every hour: byebytes agent on\n".into());
+    let Some(grown) = store.grown_since(now().saturating_sub(days * DAY)).map_err(text)? else {
+        return Ok(match store.last_scan().map_err(text)? {
+            None => "There is nothing to compare yet. The background agent looks every hour: byebytes agent on\n".into(),
+            Some(_) => "There is only one scan so far, so there is nothing to compare it with yet.\n".into(),
+        });
     };
-    if last.id == before.id {
-        return Ok("There is only one scan so far, so there is nothing to compare it with yet.\n".into());
-    }
-    let changes = compare(&store.found(before.id).map_err(text)?, &store.found(last.id).map_err(text)?);
     let mut out = String::new();
-    let hours = (last.time - before.time) / 3600;
+    let hours = grown.to.saturating_sub(grown.from) / 3600;
     let since = if hours < 48 { format!("the last {hours} hours") } else { format!("the last {} days", hours / 24) };
-    let grown: u64 = changes.iter().map(|c| c.1).sum();
-    match (before.free, last.free) {
-        (Some(a), Some(b)) if a > b => {
-            let _ = writeln!(out, "You lost {} in {since}. {} of it is in things Byebytes knows.\n", bytes(a - b), bytes(grown.min(a - b)));
+    match grown.lost {
+        Some(lost) => {
+            let _ = writeln!(out, "You lost {} in {since}. {} of it is in things Byebytes knows.\n", bytes(lost), bytes(grown.more.min(lost)));
         }
-        _ => {
-            let _ = writeln!(out, "In {since}, things Byebytes knows grew by {}.\n", bytes(grown));
+        None => {
+            let _ = writeln!(out, "In {since}, things Byebytes knows grew by {}.\n", bytes(grown.more));
         }
     }
-    for (path, more, name) in changes.iter().take(15) {
-        let _ = writeln!(out, "{:>9}  {}  {name}", format!("+{}", bytes(*more)), short(path, home));
+    for one in grown.folders.iter().take(15) {
+        let _ = writeln!(out, "{:>9}  {}  {}", format!("+{}", bytes(one.more)), short(&one.path, home), one.name);
     }
     Ok(out)
-}
-
-/// What takes more than before, largest first.
-fn compare(before: &[Found], after: &[Found]) -> Vec<(PathBuf, u64, String)> {
-    let old: HashMap<&Path, u64> = before.iter().map(|f| (f.path.as_path(), f.used)).collect();
-    let mut all: Vec<_> = after
-        .iter()
-        .map(|f| (f.path.clone(), f.used.saturating_sub(old.get(f.path.as_path()).copied().unwrap_or(0)), f.name.clone()))
-        .filter(|(_, more, _)| *more >= 1_000_000)
-        .collect();
-    all.sort_by_key(|(path, more, _)| (std::cmp::Reverse(*more), path.clone()));
-    all
 }
 
 #[derive(Subcommand)]
@@ -473,14 +458,5 @@ mod tests {
         for text in ["", "40", "G", "-1G", "0G", "1.2.3G", "40X", "ten"] {
             assert!(size(text).is_err(), "{text}");
         }
-    }
-
-    #[test]
-    fn growth_is_listed_largest_first() {
-        let one = |path: &str, used| Found { path: path.into(), rule: String::new(), name: "x".into(), used, frees: 0, changed: None, sure: false };
-        let (mb, before) = (1_000_000, vec![one("/a", 5_000_000), one("/b", 9_000_000), one("/gone", 9_000_000)]);
-        let after = vec![one("/a", 25 * mb), one("/b", 3 * mb), one("/new", 90 * mb), one("/tiny", 10)];
-        let found: Vec<_> = compare(&before, &after).into_iter().map(|(p, more, _)| (p, more)).collect();
-        assert_eq!(found, [(PathBuf::from("/new"), 90 * mb), ("/a".into(), 20 * mb)]);
     }
 }
