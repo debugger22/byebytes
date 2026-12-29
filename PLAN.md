@@ -16,7 +16,7 @@ Byebytes finds developer files that can be made or downloaded again, shows exact
 | Cloud rules | Signed data files that need evidence, not regex alone. New rules only report until turned on |
 | First version includes | Command line tool, project sleep and restore, cleanup hook for coding agents, "What ate my disk?", "Make room" and a space goal |
 | AI chat histories | Size is shown. They are never cleaned |
-| Price and licence | The app is free and fully open source |
+| Price and licence | The app is free and fully open source, under the MIT licence |
 | App icon | "The one that leaves": three blocks stay, one waves goodbye. |
 | Watching | Checks every hour, listens to the system, and offers a one-click cleanup of the safest items (section 8) |
 

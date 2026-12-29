@@ -16,3 +16,7 @@ Byebytes finds the build files, caches, simulators and old worktrees that fill a
 - [Build plan](PLAN.md): how it is put together, the safety rules, and the order of work
 - [Rules catalog](docs/rules-catalog.md): what it will clean for each language and tool, and the trap to avoid in each
 - [Phase 0 tests](spikes/README.md): the small programs that check the risky parts
+
+## Licence
+
+[MIT](LICENSE)
