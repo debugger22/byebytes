@@ -58,7 +58,9 @@ impl Shell {
             s.inside_by(true, cx);
             window.focus(&s.list.focus, cx);
         }));
-        if !self.is_busy() {
+        if self.looking.is_some() {
+            all.push(command("Stop looking", String::new(), |s, _, cx| s.stop_look(cx)));
+        } else if !self.is_busy() {
             all.push(command("Look again", shortcut("R"), |s, _, cx| s.look(cx)));
         }
         for (shade, name) in [(Shade::Dark, "Dark colours"), (Shade::Light, "Light colours"), (Shade::Computer, "Same colours as the computer")] {

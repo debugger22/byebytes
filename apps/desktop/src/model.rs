@@ -192,6 +192,8 @@ impl Model {
         let mut places: HashMap<(String, u8, bool), usize> = HashMap::new();
         let mut rows = vec![];
         let mut repos = Repos { home, known: HashMap::new() };
+        // Many rows are in the same project, and ask the same folders when someone last worked there.
+        let signs = bb_engine::Signs::new(std::time::Duration::from_secs(60));
         let mut kind_of = |new: Kind| {
             let at = *places.entry((new.name.clone(), order(new.group), new.tool_only)).or_insert(kinds.len());
             match kinds.get_mut(at) {
@@ -221,7 +223,7 @@ impl Model {
                 frees: item.size.frees,
                 files: item.size.files,
                 changed: item.size.changed,
-                recent: bb_engine::used_recently(&item.path, item.size.changed, is_shared, home, wishes.unused_days).is_some(),
+                recent: bb_engine::used_recently(&item.path, item.size.changed, is_shared, home, wishes.unused_days, Some(&signs)).is_some(),
                 is_shared,
                 fate: if kept { Fate::Kept } else { Fate::Free },
                 ticked: false,
@@ -246,7 +248,7 @@ impl Model {
                 frees: tree.size.frees,
                 files: tree.size.files,
                 changed: tree.size.changed,
-                recent: bb_engine::used_recently(&tree.path, tree.size.changed, false, home, wishes.unused_days).is_some(),
+                recent: bb_engine::used_recently(&tree.path, tree.size.changed, false, home, wishes.unused_days, Some(&signs)).is_some(),
                 is_shared: false,
                 fate: if bb_engine::is_worktree_kept(&wishes.keeps, tree) { Fate::Kept } else { Fate::Free },
                 ticked: false,

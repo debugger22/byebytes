@@ -7,7 +7,7 @@ use crate::{
     map::{Focus, SHAPE, State, group_number, strip},
     model::{Fate, From, Kind, Row},
     parts::{Look, Tick, button, check, heading, headline, link, mono, path, say, say_code, swatch},
-    shell::{Aim, Done, Phase, Shell, Topic, Waking, on},
+    shell::{Aim, Done, Pending, Phase, Shell, Topic, Waking, on},
     theme::{HEADING, HUGE, LEAD, SMALL, gradient, mix},
     words::{ago, exact, many, size},
 };
@@ -63,8 +63,12 @@ impl Shell {
         match &self.phase {
             Phase::Ready if !self.loaded => (vec![space, "free.".into()], String::new()),
             Phase::Ready if self.scanned.is_none() && self.looking.is_some() => {
-                let folders = self.looking.map_or(0, |l| l.0);
-                (vec!["Looking".into(), "around.".into()], format!("{} so far. {space} free now.", many(folders, "folder")))
+                let so_far = match self.looking {
+                    Some(l) if l.step == bb_scan::Step::Finding => format!("{} so far.", many(l.folders, "folder")),
+                    Some(l) if l.step == bb_scan::Step::Measuring => format!("Measuring what it found: {} so far.", many(l.files, "file")),
+                    _ => "Checking with Git what is safe to remove.".into(),
+                };
+                (vec!["Looking".into(), "around.".into()], format!("{so_far} {space} free now."))
             }
             Phase::Ready if self.model.rows.is_empty() => (vec!["All".into(), "clean.".into()], format!("{space} free, and nothing to remove.")),
             Phase::Ready if going.going == 0 => (vec!["0 GB".into(), "can go.".into()], format!("{space} free now. Tick something below to get more.")),
@@ -102,13 +106,50 @@ impl Shell {
                 button("clean", label, Look::Main, going > 0, t, on(cx, |this, _, cx| this.clean(cx)))
             }
             Phase::Cleaning(_) => button("clean", "Cleaning", Look::Main, false, t, on(cx, |_, _, _| {})),
+            Phase::Done(_) if self.looking.is_some() => button("clean", "Looking", Look::Plain, false, t, on(cx, |_, _, _| {})).h(px(48.)),
             Phase::Done(_) => button("clean", "Look again", Look::Plain, true, t, on(cx, |this, _, cx| this.look(cx))).h(px(48.)),
         }
+    }
+
+    /// Where "Look again" was, while the scan runs: what it is doing, filled as far as it is.
+    fn looking_box(&self, looking: &crate::progress::Looking, cx: &Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        let says = looking.says();
+        div()
+            .id("looking")
+            .role(Role::ProgressIndicator)
+            .aria_label(says.clone())
+            .relative()
+            .w_full()
+            .h(px(52.))
+            .rounded(px(12.))
+            .border_1()
+            .border_color(t.free)
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(10.))
+            .pl(px(16.))
+            .pr(px(10.))
+            .child(div().absolute().left_0().top_0().bottom_0().w(relative(looking.share.max(0.04))).rounded_l(px(11.)).bg(t.marks[0].opacity(if t.dark {
+                0.22
+            } else {
+                0.3
+            })))
+            .child(div().relative().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(says))
+            .child(button("stop-looking", "Stop", Look::Small, true, t, on(cx, |this, _, cx| this.stop_look(cx))).relative().bg(t.bg))
     }
 
     pub fn clean_page(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let (big, small) = self.words();
         let t = &self.theme;
+        // With nothing to clean, the place of the big button is free to show how far a scan is.
+        let has_room = matches!(self.phase, Phase::Done(_)) || matches!(self.phase, Phase::Ready) && self.model.rows.is_empty();
+        let main = match &self.looking {
+            Some(looking) if has_room => self.looking_box(looking, cx).into_any_element(),
+            _ => self.clean_button(cx).w_full().h(px(52.)).into_any_element(),
+        };
         let left = div()
             .flex_none()
             .w(px(340.))
@@ -116,7 +157,7 @@ impl Shell {
             .flex_col()
             .gap(px(18.))
             .child(div().flex().flex_col().gap(px(10.)).child(headline("big", &big, HUGE, t)).child(say("small", small).text_size(px(LEAD)).text_color(t.ink2)))
-            .child(div().flex().flex_col().gap(px(8.)).child(self.clean_button(cx).w_full().h(px(52.))).when(!self.model.rows.is_empty(), |d| {
+            .child(div().flex().flex_col().gap(px(8.)).child(main).when(!self.model.rows.is_empty(), |d| {
                 d.child(
                     button("inside", "Look inside before you clean", Look::Plain, true, t, {
                         on(cx, |this, window, cx| {
@@ -435,6 +476,8 @@ impl Shell {
     fn holds(&self, cx: &Context<Self>) -> AnyElement {
         let t = &self.theme;
         let total: u64 = self.known.held.iter().map(|h| h.what.frees).sum();
+        // One at a time, and not while a cleanup moves more things here.
+        let is_free = self.pending.is_none() && !self.is_busy();
         let words = "Moved out of the way, and deleted when the time is over. Their space comes back then.";
         div()
             .mt(px(8.))
@@ -453,8 +496,14 @@ impl Shell {
                     .child(path(crate::words::short(&held.what.path, &self.env.home)).flex_1())
                     .child(quiet(if days == 0 { "Goes today".into() } else { format!("{} left", many(days, "day")) }, t).flex_none())
                     .child(div().flex_none().w(px(70.)).text_right().child(exact(held.what.frees)))
-                    .child(button(("back", i), "Put back", Look::Small, true, t, on(cx, move |this, _, cx| this.end_hold(id, true, cx))))
-                    .child(button(("drop", i), "Delete now", Look::Small, true, t, on(cx, move |this, _, cx| this.end_hold(id, false, cx))))
+                    .child({
+                        let label = if self.pending == Some(Pending::Hold { id, put_back: true }) { "Putting back" } else { "Put back" };
+                        button(("back", i), label, Look::Small, is_free, t, on(cx, move |this, _, cx| this.end_hold(id, true, cx)))
+                    })
+                    .child({
+                        let label = if self.pending == Some(Pending::Hold { id, put_back: false }) { "Deleting" } else { "Delete now" };
+                        button(("drop", i), label, Look::Small, is_free, t, on(cx, move |this, _, cx| this.end_hold(id, false, cx)))
+                    })
             })))
             .into_any_element()
     }

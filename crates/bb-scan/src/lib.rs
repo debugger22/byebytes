@@ -13,7 +13,7 @@ use std::{
     collections::{BTreeMap, HashSet},
     fs,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicU8, AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
@@ -72,6 +72,26 @@ pub struct Report {
     pub folders_unreadable: u64,
     #[serde(serialize_with = "seconds", deserialize_with = "from_seconds")]
     pub took: Duration,
+    /// How many seconds each step took, in the order of [`Step::ALL`].
+    #[serde(default)]
+    pub steps: [f64; 3],
+}
+
+/// The parts of a scan, in the order they run.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Step {
+    /// Going through folders to find what a rule names.
+    #[default]
+    Finding,
+    /// Asking Git about what was found, and about every worktree.
+    Checking,
+    /// Adding up what each one takes.
+    Measuring,
+}
+
+impl Step {
+    pub const ALL: [Self; 3] = [Self::Finding, Self::Checking, Self::Measuring];
 }
 
 /// Counts that go up while a scan runs, for showing progress.
@@ -79,6 +99,44 @@ pub struct Report {
 pub struct Progress {
     pub folders: AtomicU64,
     pub files: AtomicU64,
+    step: AtomicU8,
+}
+
+impl Progress {
+    pub fn step(&self) -> Step {
+        Step::ALL.get(usize::from(self.step.load(Ordering::Relaxed))).copied().unwrap_or_default()
+    }
+}
+
+/// Says which step runs, and keeps how long each took.
+struct Clock<'a> {
+    progress: &'a Progress,
+    since: Instant,
+    took: [f64; 3],
+}
+
+impl<'a> Clock<'a> {
+    fn start(progress: &'a Progress) -> Self {
+        progress.step.store(0, Ordering::Relaxed);
+        Self { progress, since: Instant::now(), took: [0.; 3] }
+    }
+
+    fn now(&mut self, step: Step) {
+        let was = usize::from(self.progress.step.swap(step as u8, Ordering::Relaxed));
+        self.end(was);
+    }
+
+    fn end(&mut self, step: usize) {
+        if let Some(took) = self.took.get_mut(step) {
+            *took += self.since.elapsed().as_secs_f64();
+        }
+        self.since = Instant::now();
+    }
+
+    fn finish(mut self) -> [f64; 3] {
+        self.end(usize::from(self.progress.step.load(Ordering::Relaxed)));
+        self.took
+    }
 }
 
 /// One rule's answer about one folder.
@@ -147,9 +205,11 @@ impl<'a> Scanner<'a> {
         let mut report = Report::default();
         // Docker can be slow to answer, or never answer, so nothing else waits for it.
         let docker = self.use_docker.then(|| std::thread::spawn(docker::items));
+        let mut clock = Clock::start(progress);
         let walked = self.walk_all(roots, progress);
         report.folders_unreadable = walked.unreadable;
 
+        clock.now(Step::Checking);
         let mut items = self.check_git(walked.candidates, &mut report.left_alone);
         items.extend(self.fixed_places());
         items.retain(|i| !bb_rules::off_limits(&i.path, &self.home));
@@ -164,6 +224,7 @@ impl<'a> Scanner<'a> {
 
         let mut targets: Vec<&Path> = items.iter().map(|i| i.path.as_path()).collect();
         targets.extend(report.worktrees.iter().filter(|w| !w.missing).map(|w| w.path.as_path()));
+        clock.now(Step::Measuring);
         let measured = measure::all(&targets, progress);
         let mut measured = measured.into_iter();
         for (item, m) in items.iter_mut().zip(measured.by_ref()) {
@@ -181,6 +242,7 @@ impl<'a> Scanner<'a> {
         report.worktrees.sort_by(|a, b| b.size.frees.cmp(&a.size.frees).then_with(|| a.path.cmp(&b.path)));
         report.left_alone.sort_by(|a, b| a.path.cmp(&b.path));
         report.items = items;
+        report.steps = clock.finish();
         match docker.map(|d| d.join()) {
             Some(Ok(docker::Answer::Items(found))) => report.docker = found,
             Some(Ok(docker::Answer::Silent) | Err(_)) => report.docker_silent = true,

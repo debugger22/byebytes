@@ -1,6 +1,6 @@
 //! What the window and the `byebytes` program say to each other: one line of JSON at a time.
 
-use bb_scan::{Item, Report, Worktree};
+use bb_scan::{Item, Report, Step, Worktree};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -11,6 +11,9 @@ pub enum Line {
     Progress {
         folders: u64,
         files: u64,
+        /// Which part of the scan runs.
+        #[serde(default)]
+        step: Step,
     },
     Report(Box<Report>),
     Removed {

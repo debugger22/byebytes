@@ -27,11 +27,21 @@ fn program() -> Option<&'static Path> {
     GIT.get_or_init(|| {
         let name = if cfg!(windows) { "git.exe" } else { "git" };
         let found = std::env::split_paths(&std::env::var_os("PATH")?).filter(|p| p.is_absolute()).map(|p| p.join(name)).find(|p| p.is_file())?;
-        let stub = cfg!(target_os = "macos") && found == Path::new("/usr/bin/git");
-        let has_tools = || ["/Library/Developer/CommandLineTools/usr/bin/git", "/var/db/xcode_select_link"].iter().any(|p| Path::new(p).exists());
-        (!stub || has_tools()).then_some(found)
+        if !cfg!(target_os = "macos") || found != Path::new("/usr/bin/git") {
+            return Some(found);
+        }
+        let has_tools = ["/Library/Developer/CommandLineTools/usr/bin/git", "/var/db/xcode_select_link"].iter().any(|p| Path::new(p).exists());
+        has_tools.then(|| behind_the_stub().unwrap_or(found))
     })
     .as_deref()
+}
+
+/// The Git that `/usr/bin/git` on a Mac hands every call on to. Looking it up takes that stub four
+/// times as long as Git then needs for a small question, and a scan asks hundreds of them.
+fn behind_the_stub() -> Option<PathBuf> {
+    let (0, out) = bb_platform::run(Command::new("/usr/bin/xcrun").args(["--find", "git"]), None, Duration::from_secs(10))? else { return None };
+    let real = PathBuf::from(String::from_utf8(out).ok()?.trim_end_matches('\n'));
+    (real.is_absolute() && real.is_file()).then_some(real)
 }
 
 /// Run Git without letting the repo's own settings start programs, write files or use the network.

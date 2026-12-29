@@ -100,24 +100,34 @@ pub fn identity(path: &Path) -> Option<FileId> {
     win::File::open(path)?.id()
 }
 
-/// The part of a file that no copy-on-write clone shares. `None` when the system cannot say.
+/// The part of a file that no copy-on-write clone shares. `None` when the system cannot say, or when
+/// the file shares nothing, so all of it is its own.
 pub fn private_size(path: &Path) -> Option<u64> {
     #[cfg(target_os = "macos")]
     {
         use std::{ffi::CString, os::unix::ffi::OsStrExt};
         const PRIVATE_SIZE: u32 = 0x8;
+        const EXT_FLAGS: u32 = 0x200;
+        const MAY_SHARE: u64 = 0x1;
         const EXTENDED: u32 = 0x20;
         const NO_FOLLOW: u32 = 0x1;
         let path = CString::new(path.as_os_str().as_bytes()).ok()?;
-        let mut want: libc::attrlist = unsafe { std::mem::zeroed() };
-        want.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
-        want.forkattr = PRIVATE_SIZE;
-        // The answer is a 4-byte length, then the 8-byte size.
-        let mut answer = [0u8; 12];
-        // SAFETY: `path` ends in a zero byte, and `answer` is as long as the length passed.
-        let failed = unsafe { libc::getattrlist(path.as_ptr(), (&raw mut want).cast(), answer.as_mut_ptr().cast(), answer.len(), NO_FOLLOW | EXTENDED) };
+        let ask = |extra: u32| {
+            let mut want: libc::attrlist = unsafe { std::mem::zeroed() };
+            want.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
+            want.forkattr = PRIVATE_SIZE | extra;
+            // The answer is a 4-byte length, the 8-byte size, and then the 8 bytes of flags if asked for.
+            let mut answer = [0u8; 20];
+            // SAFETY: `path` ends in a zero byte, and `answer` is as long as the length passed.
+            let failed = unsafe { libc::getattrlist(path.as_ptr(), (&raw mut want).cast(), answer.as_mut_ptr().cast(), answer.len(), NO_FOLLOW | EXTENDED) };
+            (failed == 0).then_some(answer)
+        };
+        // The flags came with macOS 11. Before that, the size is all there is to go by.
+        let (answer, has_flags) = ask(EXT_FLAGS).map(|a| (a, true)).or_else(|| ask(0).map(|a| (a, false)))?;
         let size = i64::from_ne_bytes(answer.get(4..12)?.try_into().ok()?);
-        (failed == 0).then(|| u64::try_from(size).ok()).flatten()
+        let flags = u64::from_ne_bytes(answer.get(12..20)?.try_into().ok()?);
+        // The size is also too small for a file the system stores compressed, which shares nothing.
+        (!has_flags || flags & MAY_SHARE != 0).then(|| u64::try_from(size).ok()).flatten()
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -149,14 +159,21 @@ pub struct Listing {
     pub entries: Vec<Entry>,
     /// Entries that are there but could not be read.
     pub unreadable: u64,
+    /// A file in it shares space with another file, as copy-on-write clones do. Folders inside it
+    /// probably do too.
+    pub shares: bool,
 }
 
 /// List a folder and measure what is directly in it. Links are listed, never followed.
-pub fn list(folder: &Path) -> io::Result<Listing> {
+///
+/// `shares` says that the folder around this one has files that share space, which is only a hint
+/// about the quickest way to ask. The answer is the same either way.
+pub fn list(folder: &Path, shares: bool) -> io::Result<Listing> {
     #[cfg(target_os = "macos")]
-    if let Some(listing) = bulk::list(folder)? {
+    if let Some(listing) = bulk::list(folder, shares)? {
         return Ok(listing);
     }
+    let _ = shares;
     list_one_by_one(folder)
 }
 
@@ -176,12 +193,14 @@ fn list_one_by_one(folder: &Path) -> io::Result<Listing> {
         #[cfg(windows)]
         let (used, links) = if meta.is_dir() { (0, None) } else { win::size_and_links(&entry.path()).unwrap_or((meta.len(), None)) };
         let used = if meta.is_dir() { 0 } else { used };
+        let private = if used == 0 { 0 } else { private_size(&entry.path()).map_or(used, |p| p.min(used)) };
+        listing.shares |= private < used;
         listing.entries.push(Entry {
             name: entry.file_name(),
             is_folder: meta.is_dir(),
             placeholder: is_placeholder(&meta),
             used,
-            private: if used == 0 { 0 } else { private_size(&entry.path()).map_or(used, |p| p.min(used)) },
+            private,
             links: if meta.is_dir() { None } else { links },
             changed: meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs()),
         });
@@ -193,7 +212,19 @@ fn list_one_by_one(folder: &Path) -> io::Result<Listing> {
 #[cfg(target_os = "macos")]
 mod bulk {
     use super::{Entry, FileId, Listing};
-    use std::{ffi::OsStr, io, os::fd::AsRawFd, os::unix::ffi::OsStrExt, os::unix::fs::MetadataExt, os::unix::fs::OpenOptionsExt, path::Path};
+    use std::{
+        ffi::OsStr,
+        io,
+        os::{
+            fd::AsRawFd,
+            unix::{
+                ffi::OsStrExt,
+                fs::{MetadataExt, OpenOptionsExt},
+            },
+        },
+        path::Path,
+        sync::atomic::{AtomicBool, Ordering::Relaxed},
+    };
 
     // From <sys/attr.h>.
     const RETURNED: u32 = 0x8000_0000;
@@ -206,6 +237,9 @@ mod bulk {
     const LINKS: u32 = 0x1;
     const ALLOCATED: u32 = 0x4;
     const PRIVATE: u32 = 0x8;
+    const EXT_FLAGS: u32 = 0x200;
+    /// From <sys/stat.h>: the file may share blocks with another file.
+    const MAY_SHARE: u64 = 0x1;
     const PACK_ALL: u64 = 0x8;
     const EXTENDED: u64 = 0x20;
     const FOLDER: u32 = 2;
@@ -227,15 +261,57 @@ mod bulk {
         }
     }
 
+    /// Whether this system knows the flag that marks files which share space. It came with macOS 11.
+    static KNOWS_FLAGS: AtomicBool = AtomicBool::new(true);
+
     /// `None` when this disk does not support the call.
-    pub fn list(folder: &Path) -> io::Result<Option<Listing>> {
+    ///
+    /// Working out what a file shares with clones is slow, and most folders hold no clones. So the
+    /// first question is only whether any file shares space, which is a flag the system keeps. The
+    /// slow question follows for a folder where one does, or comes at once when `shares` says the
+    /// folder around this one had some.
+    pub fn list(folder: &Path, shares: bool) -> io::Result<Option<Listing>> {
         let open = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(folder)?;
         let device = open.metadata()?.dev();
+        if !KNOWS_FLAGS.load(Relaxed) {
+            return ask(&open, device, PRIVATE);
+        }
+        if !shares {
+            match ask(&open, device, EXT_FLAGS)? {
+                Some(listing) if !listing.shares => return Ok(Some(listing)),
+                // Some file shares space, so ask again for how much of each is its own.
+                Some(_) => {}
+                None => {
+                    KNOWS_FLAGS.store(false, Relaxed);
+                    return ask(&open, device, PRIVATE);
+                }
+            }
+            // Listing starts again from the first entry.
+            // SAFETY: the file is open.
+            if unsafe { libc::lseek(open.as_raw_fd(), 0, libc::SEEK_SET) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        match ask(&open, device, PRIVATE | EXT_FLAGS)? {
+            Some(listing) => Ok(Some(listing)),
+            None => {
+                KNOWS_FLAGS.store(false, Relaxed);
+                // SAFETY: the file is open.
+                if unsafe { libc::lseek(open.as_raw_fd(), 0, libc::SEEK_SET) } != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                ask(&open, device, PRIVATE)
+            }
+        }
+    }
+
+    /// One pass over a folder. `extra` is what to ask about shared space: the flag, the private size, or both.
+    fn ask(open: &std::fs::File, device: u64, extra: u32) -> io::Result<Option<Listing>> {
         let mut want: libc::attrlist = unsafe { std::mem::zeroed() };
         want.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
         want.commonattr = RETURNED | ERROR | NAME | KIND | CHANGED | FLAGS | FILE_ID;
         want.fileattr = LINKS | ALLOCATED;
-        want.forkattr = PRIVATE;
+        want.forkattr = extra;
         let mut listing = Listing { device, ..Listing::default() };
         let mut buffer = vec![0u8; 64 * 1024];
         loop {
@@ -257,14 +333,18 @@ mod bulk {
                 };
                 rest = next;
                 match read(entry, device) {
-                    Some(entry) => listing.entries.push(entry),
+                    Some((entry, shares)) => {
+                        listing.shares |= shares;
+                        listing.entries.push(entry);
+                    }
                     None => listing.unreadable += 1,
                 }
             }
         }
     }
 
-    fn read(entry: &[u8], device: u64) -> Option<Entry> {
+    /// One entry, and whether it shares space with another file.
+    fn read(entry: &[u8], device: u64) -> Option<(Entry, bool)> {
         let mut r = Reader(entry);
         r.u32()?; // Length.
         let returned = [r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?];
@@ -278,21 +358,35 @@ mod bulk {
         r.u64()?; // The part of a second.
         let flags = r.u32()?;
         let number = r.u64()?;
-        // Folders come without these three.
+        // Each value is there only when the system says so. Folders come without the ones about files.
         let is_folder = kind == FOLDER;
-        let (names, used, private) = if is_folder { (0, 0, 0) } else { (u64::from(r.u32()?), r.u64()?, r.u64()?) };
+        let [.., about_files, about_space] = returned;
+        let names = if about_files & LINKS != 0 { u64::from(r.u32()?) } else { 0 };
+        let used = if about_files & ALLOCATED != 0 { r.u64()? } else { 0 };
+        let private = if about_space & PRIVATE != 0 { Some(r.u64()?.min(used)) } else { None };
+        let may_share = if about_space & EXT_FLAGS != 0 { Some(r.u64()? & MAY_SHARE != 0) } else { None };
+        // A file that shares nothing with another file is all its own. The system's number is too small
+        // for a file it stores compressed, which it counts as nothing, and for one that a snapshot
+        // holds for a while.
+        let private = match (private, may_share) {
+            (Some(private), Some(true) | None) => private,
+            _ => used,
+        };
+        let may_share = may_share.unwrap_or(private < used);
         let start = name_at.checked_add(name_offset as usize)?;
         let name = entry.get(start..start.checked_add(name_length as usize)?)?;
         let name = name.strip_suffix(b"\0").unwrap_or(name);
-        Some(Entry {
+        let entry = Entry {
             name: OsStr::from_bytes(name).to_owned(),
             is_folder,
             placeholder: flags & IN_CLOUD != 0,
-            used,
-            private: if returned[4] & PRIVATE != 0 { private.min(used) } else { used },
-            links: (names > 1).then_some((FileId { device, number: number.into() }, names)),
+            used: if is_folder { 0 } else { used },
+            private: if is_folder { 0 } else { private },
+            links: (names > 1 && !is_folder).then_some((FileId { device, number: number.into() }, names)),
             changed: if changed > i64::MAX as u64 { 0 } else { changed },
-        })
+        };
+        let shares = !is_folder && used > 0 && may_share;
+        Some((entry, shares))
     }
 }
 
@@ -626,25 +720,35 @@ pub fn run(command: &mut Command, input: Option<Vec<u8>>, limit: Duration) -> Op
         std::thread::spawn(move || stdin.write_all(&input));
     }
     // Read on another thread, so a tool that prints a lot cannot fill the pipe and wait forever.
-    let reader = std::thread::spawn(move || {
+    let (send, done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut text = Vec::new();
-        out.read_to_end(&mut text).ok().map(|_| text)
+        let _ = send.send(out.read_to_end(&mut text).ok().map(|_| text));
     });
     let start = Instant::now();
-    let mut pause = Duration::from_micros(500);
+    let stop = |child: &mut std::process::Child| {
+        let _ = child.kill();
+        let _ = child.wait();
+    };
+    // A tool closes its output when it ends, so its end is known at once, without asking again and again.
+    let Ok(text) = done.recv_timeout(limit) else {
+        stop(&mut child);
+        return None;
+    };
+    // By now it has ended or is about to. One that closed its output and goes on is stopped at the limit.
+    let mut pause = Duration::from_micros(50);
     let code = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status.code()?,
             Ok(None) if start.elapsed() < limit => std::thread::sleep(pause),
             _ => {
-                let _ = child.kill();
-                let _ = child.wait();
+                stop(&mut child);
                 return None;
             }
         }
         pause = (pause * 2).min(Duration::from_millis(20));
     };
-    Some((code, reader.join().ok()??))
+    Some((code, text?))
 }
 
 #[cfg(test)]
@@ -741,7 +845,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a"), vec![1u8; 100_000]).unwrap();
         std::fs::hard_link(dir.join("a"), dir.join("b")).unwrap();
-        let found = list(&dir).unwrap().entries;
+        let found = list(&dir, false).unwrap().entries;
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(found.len(), 2);
         assert!(found.iter().all(|e| e.used >= 100_000 && e.links.is_some_and(|(_, n)| n == 2)), "{found:?}");
@@ -763,6 +867,18 @@ mod tests {
             assert!(run(Command::new("sleep").arg("30"), None, Duration::from_millis(100)).is_none());
             assert!(start.elapsed() < Duration::from_secs(5));
             assert_eq!(run(Command::new("sh").args(["-c", "cat; exit 3"]), Some(b"hi".to_vec()), Duration::from_secs(5)), Some((3, b"hi".to_vec())));
+            // One that leaves something running with its output open, and one that closes its output and goes on.
+            for script in ["sleep 30 & echo hi", "exec >&-; sleep 30"] {
+                let start = Instant::now();
+                assert!(run(Command::new("sh").args(["-c", script]), None, Duration::from_millis(300)).is_none(), "{script}");
+                assert!(start.elapsed() < Duration::from_secs(5), "{script}");
+            }
+            // A quick one is not kept waiting.
+            let start = Instant::now();
+            for _ in 0..20 {
+                assert_eq!(run(&mut Command::new("true"), None, Duration::from_secs(5)), Some((0, vec![])));
+            }
+            assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
         }
     }
 
@@ -779,18 +895,36 @@ mod tests {
         std::os::unix::fs::symlink("nowhere", dir.join("link")).unwrap();
         assert!(Command::new("cp").arg("-c").arg(dir.join("file with a rather long name, number 599")).arg(dir.join("clone")).status().unwrap().success());
         std::fs::File::open(dir.join("clone")).unwrap().sync_all().unwrap();
+        // A file the system stores compressed. Its private size reads as nothing, though all of it is its own.
+        let mut seed = 7u32;
+        let half_random: Vec<u8> = (0..2 << 20).map(|_| (seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223), (seed >> 28) as u8).1).collect();
+        std::fs::write(dir.join("plain"), half_random).unwrap();
+        let _ = Command::new("ditto").arg("--hfsCompression").arg(dir.join("plain")).arg(dir.join("packed")).status();
         let sorted = |l: Listing| {
             let mut all: Vec<_> = l.entries.iter().map(|e| format!("{e:?}")).collect();
             all.sort();
-            (l.device, l.unreadable, all)
+            (l.device, l.unreadable, l.shares, all)
         };
-        let folders = [dir.clone(), PathBuf::from("/usr/bin"), PathBuf::from("/usr/lib")];
-        let pairs: Vec<_> = folders.iter().map(|f| (sorted(bulk::list(f).unwrap().unwrap()), sorted(list_one_by_one(f).unwrap()))).collect();
+        let folders = [dir.clone(), dir.join("folder"), PathBuf::from("/usr/bin"), PathBuf::from("/usr/lib")];
+        // Whatever the hint says about the folder around it, the answer is the same.
+        let hinted: Vec<_> = folders.iter().map(|f| (sorted(bulk::list(f, false).unwrap().unwrap()), sorted(bulk::list(f, true).unwrap().unwrap()))).collect();
+        let pairs: Vec<_> = folders.iter().map(|f| (sorted(bulk::list(f, false).unwrap().unwrap()), sorted(list_one_by_one(f).unwrap()))).collect();
+        let clone = list(&dir, false).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
+        for (without, with) in hinted {
+            assert_eq!(without, with);
+        }
+        assert!(clone.shares, "a clone was not noticed");
+        if let Some(packed) = clone.entries.iter().find(|e| e.name == "packed") {
+            assert!(packed.used > 100_000 && packed.private == packed.used, "{packed:?}");
+        }
+        let private = |name: &str| clone.entries.iter().find(|e| e.name == name).map(|e| (e.private, e.used)).unwrap();
+        assert!(private("clone").0 < private("clone").1, "{:?}", private("clone"));
+        assert_eq!(private("file with a rather long name, number 598").0, private("file with a rather long name, number 598").1);
         for (quick, slow) in pairs {
             assert_eq!(quick, slow);
         }
-        assert!(list(Path::new("/no/such/place")).is_err());
+        assert!(list(Path::new("/no/such/place"), false).is_err());
     }
 
     #[cfg(target_os = "macos")]
@@ -805,9 +939,9 @@ mod tests {
         assert!(Command::new("cp").arg("-c").arg(&a).arg(&b).status().unwrap().success());
         let shared = private_size(&a);
         std::fs::remove_dir_all(&dir).unwrap();
-        // Only APFS can answer.
-        if let (Some(alone), Some(shared)) = (alone, shared) {
-            assert!(alone >= 4 << 20, "{alone}");
+        assert_eq!(alone, None, "it shares nothing yet, so all of it is its own");
+        // Only APFS can make a clone.
+        if let Some(shared) = shared {
             assert!(shared < 1 << 20, "{shared}");
         }
     }

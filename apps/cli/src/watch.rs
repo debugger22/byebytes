@@ -367,7 +367,7 @@ fn scan_aloud(scanner: &Scanner<'_>, home: &Path, settings: &Settings) -> Report
     std::thread::scope(|s| {
         s.spawn(|| {
             while !done.load(Relaxed) {
-                say(&Line::Progress { folders: progress.folders.load(Relaxed), files: progress.files.load(Relaxed) });
+                say(&Line::Progress { folders: progress.folders.load(Relaxed), files: progress.files.load(Relaxed), step: progress.step() });
                 std::thread::sleep(Duration::from_millis(100));
             }
         });

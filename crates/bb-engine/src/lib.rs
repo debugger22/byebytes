@@ -29,7 +29,7 @@ pub use bb_platform::data_folder;
 pub use bb_store;
 pub use keep::KEEP_FILE;
 pub use meet::meet;
-pub use sure::used_recently;
+pub use sure::{Signs, used_recently};
 
 const DAY: u64 = 24 * 60 * 60;
 /// A folder that changed this recently may still be being written to.
@@ -271,6 +271,8 @@ impl Engine {
             Group::Report => false,
         });
         let trees = report.worktrees.iter().filter(|w| choice.worktrees && w.finished && !w.missing);
+        // Only for this pass. Each one is looked at again, without this, before it goes.
+        let signs = Signs::new(std::time::Duration::from_secs(60));
         // Build files inside a worktree go first, so the worktree is held without them.
         for target in items.cloned().map(Target::Item).chain(trees.cloned().map(Target::Worktree)) {
             let named = |list: &[String]| list.iter().any(|r| r == target.rule());
@@ -280,7 +282,16 @@ impl Engine {
             if !wanted || !inside || !named {
                 continue;
             }
-            if sure::used_recently(target.path(), target.size().changed, scanner.is_shared_download(target.rule()), &self.home, choice.unused_days).is_some() {
+            if sure::used_recently(
+                target.path(),
+                target.size().changed,
+                scanner.is_shared_download(target.rule()),
+                &self.home,
+                choice.unused_days,
+                Some(&signs),
+            )
+            .is_some()
+            {
                 continue;
             }
             if scanner.is_tool_only(target.rule()) {
@@ -367,7 +378,7 @@ impl Engine {
         {
             return refuse(why);
         }
-        if let Some(why) = sure::used_recently(path, fresh.size().changed, scanner.is_shared_download(fresh.rule()), &self.home, plan.unused_days) {
+        if let Some(why) = sure::used_recently(path, fresh.size().changed, scanner.is_shared_download(fresh.rule()), &self.home, plan.unused_days, None) {
             return refuse(why);
         }
         match keep::inside(&keeps, path) {

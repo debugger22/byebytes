@@ -19,6 +19,7 @@ bb-scan = { path = "crates/bb-scan" }
 bb-store = { path = "crates/bb-store" }
 clap = { version = "4", features = ["derive"] }
 libc = "0.2"
+moka = { version = "0.12", features = ["sync"] }
 rayon = "1"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 block2 = "0.6"

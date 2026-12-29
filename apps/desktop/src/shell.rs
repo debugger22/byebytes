@@ -7,6 +7,7 @@ use crate::{
     map::{Lights, Map, Place, Rest, State},
     model::{Bundle, Fate, From, Model, Row, Wishes},
     parts::Click,
+    progress::{Before, Looking},
     stats::Stats,
     theme::{self, Theme},
     work::{Job, News, Program, ask},
@@ -36,6 +37,10 @@ actions!(byebytes, [NextStop, LastStop, Back, Find, GoTo, LookAgain, CloseWindow
 const STALE: u64 = 10 * 60;
 /// How often the window looks at a running job.
 const BEAT: Duration = Duration::from_millis(33);
+/// How long the bar at the top says what a scan came to.
+const SAID: Duration = Duration::from_secs(6);
+/// A difference this small between two scans is not worth a number.
+const NOTHING_NEW: u64 = 50_000_000;
 
 pub fn keys() -> Vec<KeyBinding> {
     vec![
@@ -224,7 +229,10 @@ pub struct List {
     pub scope: Scope,
     pub until: Until,
     /// What is inside the folder in view. `None` while it is being measured.
-    pub parts: Option<(PathBuf, Option<Rc<Vec<Part>>>)>,
+    pub parts: Option<(PathBuf, Option<Arc<Vec<Part>>>)>,
+    /// Folders measured a moment ago, so going back to one does not measure it again. A build can
+    /// change them, so these do not count for long, and a new scan or a cleanup forgets them all.
+    pub measured: moka::sync::Cache<PathBuf, Arc<Vec<Part>>>,
 }
 
 pub struct Shell {
@@ -249,7 +257,11 @@ pub struct Shell {
     /// The last scan was read, or there is none.
     pub loaded: bool,
     pub phase: Phase,
-    pub looking: Option<(u64, u64)>,
+    pub looking: Option<Looking>,
+    /// What the last scan came to, said for a moment after it ends.
+    pub said: Option<SharedString>,
+    /// What someone asked for that takes a moment, so its button can say so and nobody asks twice.
+    pub pending: Option<Pending>,
     job: Option<Job>,
     pub fates: HashMap<PathBuf, Fate>,
     pub problem: Option<String>,
@@ -285,6 +297,15 @@ pub struct Shell {
     beating: bool,
     focus: FocusHandle,
     _watch: Vec<Subscription>,
+}
+
+/// Work that takes a moment and has no progress of its own to show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pending {
+    /// Something on hold is put back, or deleted now.
+    Hold { id: i64, put_back: bool },
+    /// The background part is turned on or off.
+    Agent { on: bool },
 }
 
 /// What the pointer can be on, when more than its own colour answers to it.
@@ -368,6 +389,8 @@ impl Shell {
             loaded: false,
             phase: Phase::Ready,
             looking: None,
+            said: None,
+            pending: None,
             job: None,
             fates: HashMap::new(),
             problem: None,
@@ -389,6 +412,7 @@ impl Shell {
                 scope: Scope::This,
                 until: Until::Forever,
                 parts: None,
+                measured: moka::sync::Cache::builder().max_capacity(500).time_to_live(Duration::from_secs(120)).build(),
             },
             find,
             add,
@@ -721,8 +745,8 @@ impl Shell {
         match Job::start(&self.env.program, &["work", "look"], None) {
             Ok(job) => {
                 self.job = Some(job);
-                self.looking = Some((0, 0));
-                self.problem = None;
+                self.looking = Some(Looking::start(if self.scanned.is_some() { Before::of(&self.model.report) } else { Before::default() }));
+                (self.problem, self.said) = (None, None);
                 self.beat(cx);
             }
             Err(e) => self.problem = Some(e),
@@ -759,6 +783,31 @@ impl Shell {
             Err(e) => self.problem = Some(e),
         }
         cx.notify();
+    }
+
+    /// Someone does not want to wait for the scan. What the last one found stays.
+    pub fn stop_look(&mut self, cx: &mut Context<Self>) {
+        if self.looking.is_some() {
+            self.stop_looking();
+            self.say("Stopped looking", cx);
+        }
+    }
+
+    /// Say something in the bar at the top, for a moment.
+    fn say(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let text = text.into();
+        self.said = Some(text.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAID).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.said.as_ref() == Some(&text) {
+                    this.said = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// The answer of a scan that is still running would be about files that are gone.
@@ -867,8 +916,11 @@ impl Shell {
     fn hear(&mut self, news: News, cx: &mut Context<Self>) {
         match news {
             News::Line(line) => match *line {
-                Line::Progress { folders, files } if self.looking.is_some() => self.looking = Some((folders, files)),
-                Line::Progress { .. } => {}
+                Line::Progress { folders, files, step } => {
+                    if let Some(looking) = &mut self.looking {
+                        looking.hear(folders, files, step);
+                    }
+                }
                 Line::Says(text) => {
                     if let Some(waking) = &mut self.waking {
                         waking.says = text;
@@ -917,12 +969,25 @@ impl Shell {
             self.disk.0 = bb_platform::free_space(&self.env.home).map_or(self.disk.0, |d| d.0);
             let one = HashMap::from([(path.clone(), fate)]);
             self.model.set_fate(&one);
+            self.list.measured.invalidate(&path);
             self.map.went(&path, cx.reduce_motion());
             self.fates.insert(path, fate);
         }
     }
 
     fn new_report(&mut self, report: Report, cx: &mut Context<Self>) {
+        self.list.measured.invalidate_all();
+        // Someone who asked to look again wants to know what came of it, also when that is nothing.
+        if self.scanned.is_some() {
+            let all = |r: &Report| r.items.iter().map(|i| i.size.frees).chain(r.worktrees.iter().filter(|w| w.finished).map(|w| w.size.frees)).sum::<u64>();
+            let (before, after) = (all(&self.model.report), all(&report));
+            let says = match after.abs_diff(before) {
+                change if change < NOTHING_NEW => "Looked again, and nothing changed".into(),
+                change if after > before => format!("Looked again, and found {} more", crate::words::size(change)),
+                change => format!("Looked again: {} less than before", crate::words::size(change)),
+            };
+            self.say(says, cx);
+        }
         self.model.report = Arc::new(report);
         self.fates.clear();
         self.phase = Phase::Ready;
@@ -935,6 +1000,12 @@ impl Shell {
 
     /// Put something on hold back, or delete it now.
     pub fn end_hold(&mut self, id: i64, put_back: bool, cx: &mut Context<Self>) {
+        // Deleting a large folder takes a while. A second click would ask for something that is gone by then.
+        if self.pending.is_some() {
+            return;
+        }
+        self.pending = Some(Pending::Hold { id, put_back });
+        cx.notify();
         let program = self.env.program.clone();
         let work = cx.background_executor().spawn(async move {
             let id = id.to_string();
@@ -943,6 +1014,7 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let done = work.await;
             let _ = this.update(cx, |this, cx| {
+                this.pending = None;
                 this.problem = done.err();
                 this.disk = bb_platform::free_space(&this.env.home).unwrap_or(this.disk);
                 this.stats = None;
@@ -961,11 +1033,21 @@ impl Shell {
     }
 
     pub fn agent_command(&mut self, what: &'static str, cx: &mut Context<Self>) {
+        if what != "status" {
+            if self.pending.is_some() {
+                return;
+            }
+            self.pending = Some(Pending::Agent { on: what == "on" });
+            cx.notify();
+        }
         let program = self.env.program.clone();
         let work = cx.background_executor().spawn(async move { ask(&program, &["agent", what]).and_then(|_| ask(&program, &["agent", "status"])) });
         cx.spawn(async move |this, cx| {
             let done = work.await;
             let _ = this.update(cx, |this, cx| {
+                if what != "status" {
+                    this.pending = None;
+                }
                 match done {
                     Ok(text) => this.agent = Some(text.contains("is on")),
                     Err(e) if what != "status" => this.problem = Some(e),
@@ -1111,6 +1193,10 @@ impl Shell {
         if self.list.parts.as_ref().is_some_and(|(p, _)| *p == path) {
             return;
         }
+        if let Some(parts) = self.list.measured.get(&path) {
+            self.list.parts = Some((path, Some(parts)));
+            return;
+        }
         self.list.parts = Some((path.clone(), None));
         cx.spawn(async move |this, cx| {
             // Whoever holds an arrow key passes many folders. Only the one they stop at is worth a look.
@@ -1120,12 +1206,13 @@ impl Shell {
                 return;
             }
             let folder = path.clone();
-            let parts = cx.background_executor().spawn(async move { bb_scan::parts(&folder) }).await;
+            let parts = Arc::new(cx.background_executor().spawn(async move { bb_scan::parts(&folder) }).await);
             let _ = this.update(cx, |this, cx| {
+                this.list.measured.insert(path.clone(), parts.clone());
                 if let Some((now, slot)) = &mut this.list.parts
                     && *now == path
                 {
-                    *slot = Some(Rc::new(parts));
+                    *slot = Some(parts);
                     cx.notify();
                 }
             });
@@ -1272,8 +1359,20 @@ impl Shell {
         let is_small = window.viewport_size().width < px(1100.);
         let free = format!("{} free", crate::words::size(self.disk.0));
         let disk = if is_small { free } else { format!("{free} of {}", crate::words::size(self.disk.1)) };
+        let status: SharedString = match (&self.looking, &self.said) {
+            (Some(looking), _) if is_small => looking.percent().map_or("Looking".into(), |p| format!("Looking, {p}%")).into(),
+            (Some(looking), _) => looking.says().into(),
+            (None, Some(said)) => said.clone(),
+            (None, None) => disk.into(),
+        };
+        let share = self.looking.map(|l| l.share);
         div()
             .id("header")
+            .relative()
+            // A line along the bottom edge that fills up while a scan runs, on whichever page someone is.
+            .when_some(share, |d, share| {
+                d.child(div().absolute().left_0().bottom(px(-1.)).h(px(2.)).w(gpui::relative(share.max(0.01))).bg(t.marks[0]).rounded_r(px(1.)))
+            })
             .flex()
             .flex_none()
             .items_center()
@@ -1306,14 +1405,25 @@ impl Shell {
                         .child(*name)
                 },
             )))
-            .child(div().flex_1().min_w_0().truncate().text_right().text_size(px(theme::SMALL)).text_color(t.ink2).child(SharedString::from(
-                match self.looking {
-                    Some((0, _)) => "Looking".into(),
-                    Some(_) if is_small => "Looking".into(),
-                    Some((folders, _)) => format!("Looking, {} so far", crate::words::many(folders, "folder")),
-                    None => disk,
-                },
-            )))
+            .child(
+                div()
+                    .id("status")
+                    .role(Role::Status)
+                    .aria_label(status.clone())
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_right()
+                    .text_size(px(theme::SMALL))
+                    .text_color(if self.said.is_some() && self.looking.is_none() { t.ink } else { t.ink2 })
+                    .child(status),
+            )
+            .child({
+                // Looking changes nothing, so it can be stopped at any time.
+                let (label, is_on) = if self.looking.is_some() { ("Stop", true) } else { ("Look again", !self.is_busy() && self.loaded) };
+                let click = on(cx, |this, _, cx| if this.looking.is_some() { this.stop_look(cx) } else { this.look(cx) });
+                crate::parts::button("look", label, crate::parts::Look::Small, is_on, t, click).occlude().h(px(26.)).px(px(10.))
+            })
             .child(
                 control("go-to", Role::Button, "Go to", t)
                     .occlude()

@@ -18,14 +18,15 @@ fn main() {
         bb_store::{Asleep, Shade, now},
         talk::Needs,
     };
-    use bb_scan::{Part, Size};
+    use bb_scan::{Part, Size, Step};
     use byebytes_app::{
         model::Fate,
         prepare,
+        progress::{Before, Looking},
         shell::{Done, Entry, Page, Phase, Shell, Topic, Waking},
     };
     use gpui::{AppContext, Context, VisualTestAppContext, Window, px, size};
-    use std::{collections::HashMap, path::PathBuf, rc::Rc, time::Duration};
+    use std::{collections::HashMap, path::PathBuf, time::Duration};
 
     const GB: u64 = 1_000_000_000;
     let to = PathBuf::from(std::env::args().nth(1).unwrap_or("pictures".into()));
@@ -52,6 +53,27 @@ fn main() {
             let rows: Vec<_> = s.model.rows.iter().filter(|r| r.ticked).step_by(2).map(|r| r.path.clone()).collect();
             rows.iter().for_each(|path| s.map.went(path, false));
             s.phase = Phase::Cleaning(Done { removed: 61 * GB, ..Done::default() });
+        }),
+        ("looking", |s, _, cx| {
+            s.go(Page::Clean, cx);
+            let mut looking = Looking::start(Before { folders: 412_000, files: 3_000_000, steps: [2., 3., 20.] });
+            looking.hear(412_000, 1_800_000, Step::Measuring);
+            s.looking = Some(looking);
+        }),
+        ("looking-after", |s, _, cx| {
+            s.go(Page::Clean, cx);
+            let gone: HashMap<_, _> = s.model.rows.iter().filter(|r| r.ticked).map(|r| (r.path.clone(), Fate::Gone)).collect();
+            s.model.set_fate(&gone);
+            s.phase = Phase::Done(Done { removed: 157 * GB, ..Done::default() });
+            s.disk.0 = 188 * GB;
+            s.lay_out(cx);
+            let mut looking = Looking::start(Before { folders: 412_000, files: 3_000_000, steps: [2., 3., 20.] });
+            looking.hear(206_000, 0, Step::Finding);
+            s.looking = Some(looking);
+        }),
+        ("looked", |s, _, cx| {
+            s.go(Page::Clean, cx);
+            s.said = Some("Looked again, and found 2.1 GB more".into());
         }),
         ("inside", |s, window, cx| {
             s.phase = Phase::Ready;
@@ -124,6 +146,7 @@ fn main() {
                     (shell.hover, shell.over) = (None, None);
                     shell.sleepy = None;
                     shell.waking = None;
+                    (shell.looking, shell.said) = (None, None);
                     shell.topic = Topic::Kind(0);
                     (shell.known.asleep, shell.known.newer, shell.known.waiting) = Default::default();
                     shell.phase = Phase::Ready;
@@ -148,7 +171,7 @@ fn main() {
                         let part =
                             |name: &str, mb: u64| Part { name: Some(name.into()), size: Size { used: mb * 1_000_000, files: mb * 4, ..Size::default() } };
                         let parts = vec![part("debug/deps", 5150), part("debug/incremental", 3470), part("release/deps", 1900), part("doc", 680)];
-                        shell.list.parts = Some((path, Some(Rc::new(parts))));
+                        shell.list.parts = Some((path, Some(std::sync::Arc::new(parts))));
                     }
                     cx.notify();
                 });

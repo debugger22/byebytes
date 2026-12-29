@@ -16,6 +16,7 @@ bb-platform.workspace = true
 bb-rules.workspace = true
 bb-scan.workspace = true
 bb-store.workspace = true
+moka.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

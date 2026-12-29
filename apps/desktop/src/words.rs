@@ -41,6 +41,15 @@ pub fn count(n: u64) -> String {
     out
 }
 
+/// What a scan is doing.
+pub fn step(step: bb_scan::Step) -> &'static str {
+    match step {
+        bb_scan::Step::Finding => "Finding folders",
+        bb_scan::Step::Checking => "Checking with Git",
+        bb_scan::Step::Measuring => "Measuring",
+    }
+}
+
 /// `1 folder`, `2 folders`.
 pub fn many(n: u64, one: &str) -> String {
     format!("{} {one}{}", count(n), if n == 1 { "" } else { "s" })

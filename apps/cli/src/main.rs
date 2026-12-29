@@ -7,7 +7,7 @@ mod watch;
 
 use bb_platform::bytes;
 use bb_rules::Group;
-use bb_scan::{Item, Progress, Report, Scanner, Worktree};
+use bb_scan::{Item, Progress, Report, Scanner, Step, Worktree};
 use clap::{Parser, Subcommand};
 use std::{
     collections::BTreeMap,
@@ -205,7 +205,12 @@ fn with_progress<T>(work: impl FnOnce(&Progress) -> T) -> T {
         s.spawn(|| {
             while !done.load(Ordering::Relaxed) {
                 let (folders, files) = (progress.folders.load(Ordering::Relaxed), progress.files.load(Ordering::Relaxed));
-                let _ = write!(std::io::stderr(), "\r\x1b[KLooking. {} folders, {} files measured", count(folders), count(files));
+                let step = match progress.step() {
+                    Step::Finding => "Finding folders",
+                    Step::Checking => "Checking with Git",
+                    Step::Measuring => "Measuring",
+                };
+                let _ = write!(std::io::stderr(), "\r\x1b[K{step}. {} folders, {} files measured", count(folders), count(files));
                 std::thread::sleep(Duration::from_millis(100));
             }
             let _ = write!(std::io::stderr(), "\r\x1b[K");

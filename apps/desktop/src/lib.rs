@@ -17,6 +17,7 @@ pub mod map;
 pub mod model;
 mod pages;
 mod parts;
+pub mod progress;
 pub mod shell;
 pub mod start;
 mod stats;

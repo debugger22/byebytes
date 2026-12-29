@@ -50,7 +50,7 @@ pub fn all(folders: &[&Path], progress: &Progress) -> Vec<Measured> {
             let separate = &separate;
             let Ok(meta) = fs::symlink_metadata(folder) else { continue };
             let device = bb_platform::device(&meta);
-            scope.spawn(move |scope| visit(scope, folder.to_path_buf(), device, total, separate, progress));
+            scope.spawn(move |scope| visit(scope, folder.to_path_buf(), device, false, total, separate, progress));
         }
     });
     totals.into_iter().map(finish).collect()
@@ -94,8 +94,9 @@ fn subfolders(folder: &Path) -> Vec<PathBuf> {
     fs::read_dir(folder).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()).collect()
 }
 
-fn visit<'s>(scope: &Scope<'s>, folder: PathBuf, device: u64, total: &'s Total, separate: &'s HashSet<&'s Path>, progress: &'s Progress) {
-    let Ok(listing) = bb_platform::list(&folder) else {
+/// `shares` is a hint for the listing: the folder around this one has files that share space.
+fn visit<'s>(scope: &Scope<'s>, folder: PathBuf, device: u64, shares: bool, total: &'s Total, separate: &'s HashSet<&'s Path>, progress: &'s Progress) {
+    let Ok(listing) = bb_platform::list(&folder, shares) else {
         total.unreadable.fetch_add(1, Relaxed);
         return;
     };
@@ -107,6 +108,7 @@ fn visit<'s>(scope: &Scope<'s>, folder: PathBuf, device: u64, total: &'s Total, 
     let tomorrow = SystemTime::now().duration_since(UNIX_EPOCH).map_or(u64::MAX, |d| d.as_secs() + 24 * 60 * 60);
     let (mut files, mut used, mut frees, mut changed) = (0, 0, 0, 0);
     let mut linked = vec![];
+    let shares = listing.shares;
     for entry in listing.entries {
         if entry.name == ".git" {
             total.has_repo.store(true, Relaxed);
@@ -114,7 +116,7 @@ fn visit<'s>(scope: &Scope<'s>, folder: PathBuf, device: u64, total: &'s Total, 
         if entry.is_folder {
             let path = folder.join(&entry.name);
             if !entry.placeholder && !separate.contains(path.as_path()) {
-                scope.spawn(move |scope| visit(scope, path, device, total, separate, progress));
+                scope.spawn(move |scope| visit(scope, path, device, shares, total, separate, progress));
             }
             continue;
         }

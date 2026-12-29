@@ -6,7 +6,7 @@ use crate::{
     fade,
     model::Model,
     parts::{Look, Tick, button, check, heading, headline, link, say, say_code, segments},
-    shell::{Page, Shell, on},
+    shell::{Page, Pending, Shell, on},
     stats::Stats,
     theme::{LEAD, SMALL, TITLE},
     words::size,
@@ -93,7 +93,8 @@ impl Shell {
                     .child(say("sub", words.to_owned()).text_size(px(LEAD)).text_color(t.ink2))
                     .when(is_off && s.clean != Every::Off, |d| {
                         let turn = on(cx, |this, _, cx| this.agent_command("on", cx));
-                        d.child(button("agent-on", "Turn it on", Look::Main, true, t, turn).mt(px(6.)))
+                        let label = if self.pending == Some(Pending::Agent { on: true }) { "Turning it on" } else { "Turn it on" };
+                        d.child(button("agent-on", label, Look::Main, self.pending.is_none(), t, turn).mt(px(6.)))
                     }),
             )
             .when(is_off && s.clean == Every::Off, |d| d.child(self.needs_agent(cx)))
@@ -125,7 +126,10 @@ impl Shell {
                 .min_w_0()
                 .text_size(px(SMALL)),
             )
-            .child(button("agent-on", "Turn it on", Look::Small, true, t, on(cx, |this, _, cx| this.agent_command("on", cx))))
+            .child({
+                let label = if self.pending == Some(Pending::Agent { on: true }) { "Turning it on" } else { "Turn it on" };
+                button("agent-on", label, Look::Small, self.pending.is_none(), t, on(cx, |this, _, cx| this.agent_command("on", cx)))
+            })
     }
 
     fn how_often(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -253,9 +257,13 @@ impl Shell {
             .child(self.option("updates", "When a newer version is out", s.updates, cx, |s| s.updates = !s.updates))
             .child(say("limit", "At most one message a day, unless the disk is almost full.").text_size(px(SMALL)).text_color(t.ink2))
             .when(self.agent == Some(true), |d| {
-                d.child(div().flex().pt(px(8.)).child(button("agent-off", "Stop running in the background", Look::Small, true, t, {
-                    on(cx, |this, _, cx| this.agent_command("off", cx))
-                })))
+                let label = if self.pending == Some(Pending::Agent { on: false }) { "Stopping" } else { "Stop running in the background" };
+                d.child(
+                    div()
+                        .flex()
+                        .pt(px(8.))
+                        .child(button("agent-off", label, Look::Small, self.pending.is_none(), t, { on(cx, |this, _, cx| this.agent_command("off", cx)) })),
+                )
             })
     }
 

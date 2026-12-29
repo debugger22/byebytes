@@ -3,7 +3,12 @@
 use crate::programs;
 use bb_rules::Group;
 use bb_scan::Item;
-use std::{fs, path::Path, time::UNIX_EPOCH};
+use moka::sync::Cache;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::{Duration, UNIX_EPOCH},
+};
 
 const DAY: u64 = 24 * 60 * 60;
 /// How long nobody must have worked on the project.
@@ -11,9 +16,35 @@ const QUIET_DAYS: u64 = 14;
 /// Something that came back this soon after a cleanup is still being used.
 const CAME_BACK_DAYS: u64 = 7;
 
+/// What folders said about recent work, remembered for a short while. Hundreds of build folders in
+/// one project all ask about the same few folders above them.
+///
+/// The last look before something is removed does not use this, so it always sees the disk as it is.
+#[derive(Clone)]
+pub struct Signs(Cache<PathBuf, Option<u64>>);
+
+impl Signs {
+    /// `keep` is how long an answer counts. It is short, because people go on working.
+    pub fn new(keep: Duration) -> Self {
+        Self(Cache::builder().max_capacity(50_000).time_to_live(keep).build())
+    }
+
+    /// Forget everything, as after a new scan.
+    pub fn forget(&self) {
+        self.0.invalidate_all();
+    }
+
+    fn of(signs: Option<&Self>, folder: &Path, read: impl FnOnce() -> Option<u64>) -> Option<u64> {
+        match signs {
+            Some(signs) => signs.0.get_with_by_ref(folder, read),
+            None => read(),
+        }
+    }
+}
+
 /// Whether something, or the project around it, was used in the last days. `is_shared` is for
 /// downloads that belong to no project: nothing says when a build last needed those.
-pub fn used_recently(path: &Path, changed: Option<u64>, is_shared: bool, home: &Path, days: u64) -> Option<&'static str> {
+pub fn used_recently(path: &Path, changed: Option<u64>, is_shared: bool, home: &Path, days: u64, signs: Option<&Signs>) -> Option<&'static str> {
     let recent = |time: u64| bb_store::now().saturating_sub(time) < days * DAY;
     if days == 0 {
         return None;
@@ -25,7 +56,7 @@ pub fn used_recently(path: &Path, changed: Option<u64>, is_shared: bool, home: &
     if changed.is_none_or(recent) {
         return Some("was used recently");
     }
-    last_work(path, home).is_some_and(recent).then_some("belongs to a project someone worked on recently")
+    last_work(path, home, signs).is_some_and(recent).then_some("belongs to a project someone worked on recently")
 }
 
 /// Says why not, in words that follow "it". `removed` is when it was last cleaned.
@@ -33,7 +64,7 @@ pub fn why_not(item: &Item, made_by: &[String], home: &Path, removed: Option<u64
     if item.group != Group::Rebuild {
         return Some("cannot be made again by a build alone");
     }
-    if let Some(why) = used_recently(&item.path, item.size.changed, false, home, QUIET_DAYS) {
+    if let Some(why) = used_recently(&item.path, item.size.changed, false, home, QUIET_DAYS, None) {
         return Some(why);
     }
     if let Some(removed) = removed {
@@ -51,15 +82,18 @@ fn time(path: &Path) -> Option<u64> {
 
 /// The last sign of work on the project around something: a commit, a checkout, or a changed file
 /// beside it. A worktree is a project of its own.
-fn last_work(path: &Path, home: &Path) -> Option<u64> {
+fn last_work(path: &Path, home: &Path, signs: Option<&Signs>) -> Option<u64> {
     let mut last = None;
     let around = usize::from(!path.join(".git").exists());
     for folder in path.ancestors().skip(around).take_while(|a| *a != home && a.parent().is_some()).take(8) {
-        let files = fs::read_dir(folder).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())).map(|e| e.path());
-        last = files.filter_map(|p| time(&p)).chain(last).max();
+        let newest_file = || {
+            let files = fs::read_dir(folder).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())).map(|e| e.path());
+            files.filter_map(|p| time(&p)).max()
+        };
+        last = Signs::of(signs, folder, newest_file).into_iter().chain(last).max();
         let git = folder.join(".git");
         if git.exists() {
-            return last_git(&git).into_iter().chain(last).max();
+            return Signs::of(signs, &git, || last_git(&git)).into_iter().chain(last).max();
         }
     }
     // Shared places, such as Xcode's, are not in a project. Files beside them say nothing.
