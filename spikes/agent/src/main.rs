@@ -37,7 +37,13 @@ fn main() {
         *flow = ControlFlow::WaitUntil(start + Duration::from_secs(if auto { 1 } else { seconds }));
         match event {
             Event::NewEvents(StartCause::Init) => {
-                tray = Some(TrayIconBuilder::new().with_icon_templated(icon()).with_tooltip("Byebytes test").build().expect("a tray icon"));
+                let builder = TrayIconBuilder::new().with_tooltip("Byebytes test");
+                // Only macOS recolours a one-colour icon to suit the menu bar.
+                #[cfg(target_os = "macos")]
+                let builder = builder.with_icon_templated(icon());
+                #[cfg(not(target_os = "macos"))]
+                let builder = builder.with_icon(icon());
+                tray = Some(builder.build().expect("a tray icon"));
                 println!("agent: tray icon shown {} ms after start", start.elapsed().as_millis());
             }
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) if auto => { auto = false; open_panel(); }
