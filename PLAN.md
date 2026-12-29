@@ -227,7 +227,7 @@ Small throwaway programs, to find problems before anything depends on them.
 
 **Done when:** the map holds 60 frames a second, the panel opens in under 300 ms, and each gap has a decided fallback.
 
-**So far:** done on macOS and mostly on Linux. Windows, Linux x64 and the notification buttons still need a real run. See [the results](spikes/RESULTS.md).
+**So far:** done on macOS and mostly on Linux. The window opens on Windows and Linux machines without a graphics card. Still to test: machines with one, and the notification buttons. See [the results](spikes/RESULTS.md).
 
 ### Phase 1: Scan, read-only
 Scanner, rule engine, honest sizes, and `byebytes scan`. The code that deletes does not exist yet.
@@ -235,6 +235,8 @@ Scanner, rule engine, honest sizes, and `byebytes scan`. The code that deletes d
 **Stacks:** Rust, Apple, Android and JVM, JavaScript, Python, Docker, Git worktrees.
 
 **Done when:** people agree with every item it lists on their own computer, a full scan takes under a minute, and none of the look-alike folders match.
+
+**So far:** the scanner and `byebytes scan` work, and every rule is tested on six systems. A scan covering 4.2 million files took 36 seconds. Still to do: Windows cannot yet tell which folders are in use, so it never calls a worktree finished. It also does not yet see hard links or compressed files there.
 
 ### Phase 2: Remove safely, worktrees first
 Plan, Keep, last-moment checks, journal, 7-day hold, restore, and `byebytes clean`.
