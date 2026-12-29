@@ -1,6 +1,14 @@
 # Installing, updating and removing
 
-Downloads are on the [releases page](https://github.com/debugger22/byebytes/releases). Every file was built on GitHub's machines from the code of that version, and you can check that yourself:
+On macOS or Linux, one command installs the newest version:
+
+```sh
+curl -fsSL https://byebytes.app/install.sh | sh
+```
+
+It puts `Byebytes.app` in Applications, or on Linux the programs in `~/.local/lib/byebytes`, and adds the `byebytes` command in `~/.local/bin`. Before that, it checks that the download is complete and, on a Mac, that Apple has checked the app. It asks for no password, starts nothing and changes no settings. You can [read it](../packaging/install.sh) first.
+
+All other downloads are on the [releases page](https://github.com/debugger22/byebytes/releases). Every file was built on GitHub's machines from the code of that version, and you can check that yourself:
 
 ```sh
 gh attestation verify <file> -R debugger22/byebytes
@@ -19,7 +27,7 @@ The `.zip` and `.tar.gz` files hold the same programs without an installer.
 
 ## Updating
 
-Byebytes tells you when a newer version is out, in the window and in the menu of its icon. It never downloads or installs one by itself. To update, install the new version over the old one. The background agent notices, and starts again as the new version within a few minutes.
+Byebytes tells you when a newer version is out, in the window and in the menu of its icon. It never downloads or installs one by itself. To update, install the new version over the old one, or run the install command again. The background agent notices, and starts again as the new version within a few minutes.
 
 New rules come only with a new version. A rule that is new, or finds more than before, waits until you allow it: on the Keep page, or with `byebytes rules --allow <rule>`. Until then, no schedule, notification or `--yes` touches what it finds.
 
@@ -38,9 +46,9 @@ First see whether anything is still on hold: `byebytes held`. Those folders stay
 
 | | |
 |---|---|
-| **macOS** | Move the app to the Trash. The agent notices within a few minutes and no longer starts at login |
+| **macOS** | Move the app to the Trash. The agent notices within a few minutes and no longer starts at login. After the install command, also delete `~/.local/bin/byebytes` |
 | **Windows** | Settings, Apps, Installed apps, Byebytes. That turns the agent off as well |
-| **Linux** | `byebytes agent off`, then remove the package or the file |
+| **Linux** | `byebytes agent off`, then remove the package or the file. After the install command, delete `~/.local/lib/byebytes`, `~/.local/bin/byebytes`, `~/.local/bin/byebytes-app` and `~/.local/share/applications/dev.byebytes.app.desktop` |
 
 The history stays, in case you come back. To remove that too, delete this folder:
 

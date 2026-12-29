@@ -273,7 +273,7 @@ Signing, installers, app updates, landing page, and a beta long enough for at le
 
 **Done when:** no beta tester has lost a file they wanted, and at least 99.9% of sessions are crash-free.
 
-**So far:** the release workflow makes a `.dmg`, `.msi`, `.deb`, `.rpm` and `.AppImage`, and installs, opens and removes each one on GitHub's machines. The same goes for `install.sh`, which `curl -fsSL https://byebytes.app/install.sh | sh` runs. It works once a release is public. The workflow also writes the entries for Homebrew, winget and the Arch user repository, which are not submitted yet. `byebytes update` and the agent say when a newer version is out. Still to do: sign the Windows files, and the beta.
+**So far:** the release workflow makes a `.dmg`, `.msi`, `.deb`, `.rpm` and `.AppImage`, and installs, opens and removes each one on GitHub's machines. The same goes for `install.sh`, which `curl -fsSL https://byebytes.app/install.sh | sh` runs. Alpha 3 was the first public release, on 29 December 2026. The workflow also writes the entries for Homebrew, winget and the Arch user repository, which are not submitted yet. `byebytes update` and the agent say when a newer version is out. Still to do: sign the Windows files, and the beta.
 
 ## 10. Platforms and distribution
 

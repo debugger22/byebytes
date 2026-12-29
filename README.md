@@ -5,9 +5,9 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-7B6DFF" alt="MIT licence"></a>
 </p>
 
-Byebytes finds the build files, caches, simulators and old worktrees that fill a developer's disk, shows exactly what they are, and removes the ones that can be made again. It is being built for macOS, Windows and Linux, in Rust.
+Byebytes finds the build files, caches, simulators and old worktrees that fill a developer's disk, shows exactly what they are, and removes the ones that can be made again. It runs on macOS, Windows and Linux, and is written in Rust.
 
-> **Status: early.** The window, the command line and the background agent work and are tested on six systems, but few people have used them yet. There is no download so far, so you build it yourself. Nothing is removed before you have seen the list.
+> **Status: early.** The window, the command line and the background agent work and are tested on six systems, but this is an alpha, and few people have used it on a real disk yet. Nothing is removed before you have seen the list.
 
 <p align="center"><img src="docs/images/window.webp" width="900" alt="The Byebytes window. 157 GB can go. Every folder is a tile as large as the space it takes, coloured by how it comes back, beside a list of what can be cleaned."></p>
 
@@ -22,25 +22,26 @@ Byebytes finds the build files, caches, simulators and old worktrees that fill a
 
 <p align="center"><sub>The real output, with sample folders.</sub></p>
 
-## Try it
+## Install
 
-You need [Rust](https://rustup.rs) and Git.
+On macOS or Linux:
 
 ```sh
-git clone https://github.com/debugger22/byebytes
-cd byebytes
-cargo build --release
-target/release/byebytes-app            # the window
+curl -fsSL https://byebytes.app/install.sh | sh
 ```
 
-On Linux, the window needs a few packages to build. [ci.yml](.github/workflows/ci.yml) has the list.
+[The script](packaging/install.sh) checks the download, puts the app in its place and adds the `byebytes` command. It asks for no password and starts nothing. Run it again to update.
 
-The command line can do the same:
+For Windows, and for a `.dmg`, `.deb`, `.rpm` or `.AppImage`, see the [releases page](https://github.com/debugger22/byebytes/releases/latest). [Installing](docs/installing.md) has the details, also on how to remove it.
+
+## Use
+
+Open Byebytes from your applications. The command line can do the same:
 
 ```sh
-cargo run --release -- scan ~/code     # what could be cleaned
-cargo run --release -- why ~/code/app/target     # what one folder is, and how it knows
-cargo run --release -- clean ~/code    # shows the list, and asks before it removes anything
+byebytes scan ~/code            # what could be cleaned
+byebytes why ~/code/app/target  # what one folder is, and how it knows
+byebytes clean ~/code           # shows the list, and asks before it removes anything
 ```
 
 Without a folder, `scan` looks through your whole home folder. Add `--all` to list everything, or `--json` for scripts.
@@ -50,23 +51,23 @@ Without a folder, `scan` looks through your whole home folder. Add `--all` to li
 To let it work by itself, turn on the background agent, on the Schedule page or here. It sits in the menu bar or tray, warns you before the disk is full, and cleans only if you give it a schedule:
 
 ```sh
-target/release/byebytes agent on
-target/release/byebytes schedule weekly     # or daily, monthly, off
-target/release/byebytes need 40G            # make room for something now
-target/release/byebytes grew                # what grew since yesterday
+byebytes agent on
+byebytes schedule weekly     # or daily, monthly, off
+byebytes need 40G            # make room for something now
+byebytes grew                # what grew since yesterday
 ```
 
 A project you will not touch for a while can sleep. That strips it to its source, and waking it runs the project's own package manager. You see the commands before they run the first time:
 
 ```sh
-target/release/byebytes sleep ~/code/app    # shows the list, and asks
-target/release/byebytes wake ~/code/app     # npm ci, bundle install, or whatever it needs
+byebytes sleep ~/code/app    # shows the list, and asks
+byebytes wake ~/code/app     # npm ci, bundle install, or whatever it needs
 ```
 
 Coding agents leave worktrees behind. Tell yours to run this when it is finished, from outside the worktree. It asks nothing, puts the worktree on hold for 7 days, and refuses if anything in it would be lost:
 
 ```sh
-target/release/byebytes worktree done ~/code/app/.claude/worktrees/fix-login
+byebytes worktree done ~/code/app/.claude/worktrees/fix-login
 ```
 
 ## How it stays safe
@@ -111,7 +112,20 @@ Once a day it asks GitHub whether a newer version is out, and tells you. It neve
 
 ## What comes next
 
-The first downloads, and a beta. [Installing](docs/installing.md) says what there will be for each system, and the [plan](PLAN.md) has the details.
+A beta on real computers, signed files for Windows, and Homebrew, winget and the Arch user repository. The [plan](PLAN.md) has the details. If Byebytes gets something wrong, please [open an issue](https://github.com/debugger22/byebytes/issues).
+
+## Build it yourself
+
+You need [Rust](https://rustup.rs) and Git.
+
+```sh
+git clone https://github.com/debugger22/byebytes
+cd byebytes
+cargo build --release
+target/release/byebytes-app
+```
+
+On Linux, the window needs a few packages to build. [ci.yml](.github/workflows/ci.yml) has the list.
 
 ## Licence
 
