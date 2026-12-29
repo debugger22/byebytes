@@ -5,6 +5,14 @@
 3. GitHub waits for that commit's tests to pass, builds for macOS, Windows and Linux, signs the macOS build, and has Apple check it.
 4. Open the draft on the [releases page](https://github.com/debugger22/byebytes/releases), read it, and publish it. Nothing is public before that.
 
+## The install command
+
+`curl -fsSL https://byebytes.app/install.sh | sh` leads to `install.sh` of the newest release that is not marked as a pre-release. The workflow writes the version into [packaging/install.sh](../packaging/install.sh) and tries it on macOS and Linux before it makes the draft. To try it here, with files from a run of the workflow:
+
+```sh
+BYEBYTES_UNSIGNED=1 packaging/try-install.sh files/install.sh files 0.1.0
+```
+
 ## Package managers
 
 Each run of the workflow keeps a file called `list`, with what the package managers need. Their links work only once the release is public.

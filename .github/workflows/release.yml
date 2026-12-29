@@ -306,18 +306,48 @@ jobs:
           cat managers/aur/.SRCINFO
           ruby -ryaml -e 'ARGV.each { |f| YAML.load_file(f).fetch("PackageIdentifier") }' managers/winget/*.yaml
           /home/linuxbrew/.linuxbrew/bin/brew style managers/homebrew/Casks/byebytes.rb
+      - name: Write the version into the install script
+        run: |
+          sed "s/@VERSION@/$VERSION/" packaging/install.sh > install.sh
+          grep -qxF "version='$VERSION'" install.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: list
           path: |
             SHA256SUMS
+            install.sh
             managers
           include-hidden-files: true
           if-no-files-found: error
 
+  try-install:
+    name: Try the install script on ${{ matrix.os }}
+    needs: [version, list]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        os: [macos-15-intel, ubuntu-22.04, ubuntu-22.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: files
+          merge-multiple: true
+      - name: Install, update, and let things go wrong
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          # Only a tag is signed. There, the script has to find that Apple checked it.
+          BYEBYTES_UNSIGNED: ${{ github.ref_type != 'tag' && '1' || '' }}
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get install -qy desktop-file-utils; fi
+          packaging/try-install.sh files/install.sh files "$VERSION"
+
   draft:
     name: Draft the release
-    needs: [version, tests, list]
+    needs: [version, tests, list, try-install]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -333,13 +363,15 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         if: github.ref_type == 'tag'
         with:
-          subject-path: files/byebytes-*
+          subject-path: |
+            files/byebytes-*
+            files/install.sh
       - name: Create the draft
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          early=""
-          case "$VERSION" in 0.*|*-*) early="--prerelease" ;; esac
-          gh release create "v$VERSION" files/byebytes-* files/SHA256SUMS --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes --title "Byebytes $VERSION" $early
+          # Not marked as a pre-release, because GitHub's address for the newest release skips those, and
+          # byebytes.app/install.sh leads there. The name says that it is an early version.
+          gh release create "v$VERSION" files/byebytes-* files/SHA256SUMS files/install.sh --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes --title "Byebytes $VERSION"
