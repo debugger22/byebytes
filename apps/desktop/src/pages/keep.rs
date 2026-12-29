@@ -4,8 +4,9 @@ use super::{line, page, quiet};
 use crate::{
     map::group_number,
     model::Fate,
-    parts::{Look, button, heading, headline, mono, say, segments, swatch},
+    parts::{Look, button, heading, headline, path, say, say_code, segments, swatch},
     shell::{Shell, on},
+    theme::{LEAD, SMALL, TITLE},
     words::{many, short, size},
 };
 use bb_engine::bb_store::{Keep, Kept, Until, now};
@@ -37,8 +38,8 @@ impl Shell {
                         .flex()
                         .flex_col()
                         .gap(px(8.))
-                        .child(headline("title", &[title], 48., t))
-                        .child(say("sub", "Nothing you keep is ever removed, by hand or on a schedule.").text_size(px(16.)).text_color(t.ink2)),
+                        .child(headline("title", &[title], TITLE, t))
+                        .child(say("sub", "Nothing you keep is ever removed, by hand or on a schedule.").text_size(px(LEAD)).text_color(t.ink2)),
                 )
                 .child(
                     div()
@@ -72,7 +73,7 @@ impl Shell {
         let typed = self.add.read(cx).text().to_owned();
         let found = self.would_keep(&typed);
         let note = match found {
-            _ if typed.trim().is_empty() => "Use * for any name and ** for any folders. Try ~/code/relay/** or **/node_modules.".into(),
+            _ if typed.trim().is_empty() => "`*` is any name, `**` any folders. Try `~/code/relay/**`.".into(),
             None => "That would keep everything. Add a name to it.".into(),
             Some((0, _)) => "Nothing from the last scan matches yet. It will still protect future files.".into(),
             Some((n, bytes)) => format!("Keeps {} found in the last scan, {}.", many(n, "place"), size(bytes)),
@@ -107,7 +108,7 @@ impl Shell {
                     }))
                     .child(button("choose", "Choose a folder", Look::Plain, true, t, choose)),
             )
-            .child(say("note", note).text_color(t.ink2))
+            .child(say_code("note", &note, t.ink2))
             .child(div().children(entries.map(|(i, kept)| {
                 let name = match &kept.keep {
                     Keep::Path(p) => short(p, &self.env.home),
@@ -125,9 +126,10 @@ impl Shell {
                     .id(("kept", i))
                     .gap(px(18.))
                     .min_h(px(50.))
-                    .child(mono(name.clone()).flex_1().min_w_0().truncate())
-                    .child(quiet(until, t).flex_none().w(px(150.)))
-                    .child(div().flex_none().w(px(66.)).text_right().child(if bytes > 0 { size(bytes) } else { String::new() }))
+                    .child(div().flex_1().min_w_0().py(px(7.)).child(path(name.clone())).child(quiet(until, t).text_size(px(SMALL))))
+                    .child(
+                        div().flex_none().w(px(70.)).text_right().map(|d| if bytes > 0 { d.child(size(bytes)) } else { d.text_color(t.ink2).child("Nothing") }),
+                    )
                     .child(
                         button(("stop", i), "Stop keeping", Look::Small, true, t, on(cx, move |this, _, cx| this.stop_keeping(keep.clone(), cx)))
                             .aria_description(SharedString::from(name)),
@@ -138,12 +140,13 @@ impl Shell {
     fn without_asking(&self, cx: &Context<Self>) -> impl IntoElement {
         let t = &self.theme;
         let this = cx.entity().downgrade();
+        let always = || quiet("Always on", t).flex_none();
         let row = |id: &'static str, text: &'static str| line(t).min_h(px(46.)).child(say(id, text).flex_1().min_w_0());
         div()
             .flex()
             .flex_col()
             .child(heading("always", "Kept without asking").mb(px(8.)))
-            .child(row("recent", "Projects someone worked on in the last").gap(px(12.)).child(segments(
+            .child(row("recent", "Projects worked on recently").gap(px(12.)).child(segments(
                 "recent-days",
                 "How long a project counts as in use",
                 &[(0u64, "Off"), (3, "3 days"), (14, "14 days"), (60, "60 days")],
@@ -163,17 +166,17 @@ impl Shell {
                     });
                 },
             )))
-            .child(row("in-use", "Anything a build, editor or agent is using. This is always on."))
-            .child(row("unsaved", "Worktrees with work that is only on this computer. This is always on."))
+            .child(row("in-use", "Anything a build, editor or agent is using").gap(px(12.)).child(always()))
+            .child(row("unsaved", "Worktrees with work that is only on this computer").gap(px(12.)).child(always()))
             .child(div().border_t_1().border_color(t.line))
             .child(
-                say(
+                say_code(
                     "team",
-                    "For a whole team, put an empty .byebyteskeep file in a folder and commit it. That folder is kept on every computer that has the repo.",
+                    "For a whole team, commit an empty `.byebyteskeep` file. Its folder is then kept on every computer that has the repo.",
+                    t.ink2,
                 )
                 .mt(px(12.))
-                .max_w(px(640.))
-                .text_color(t.ink2),
+                .max_w(px(600.)),
             )
     }
 
@@ -208,7 +211,7 @@ impl Shell {
                     .gap(px(12.))
                     .min_h(px(48.))
                     .child(swatch(group_number(kind.group), t))
-                    .child(div().flex_1().min_w_0().truncate().child(SharedString::from(kind.name.clone())))
+                    .child(div().flex_1().min_w_0().py(px(6.)).child(SharedString::from(kind.name.clone())))
                     .child(segments("mode", &kind.name, choices, mode, t, move |mode, _, cx| {
                         let rules = rules.clone();
                         let _ = this.update(cx, |this, cx| this.set_mode(&rules, mode, cx));

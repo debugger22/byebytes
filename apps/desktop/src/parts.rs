@@ -3,19 +3,14 @@
 
 use crate::{
     control::{Control, control},
-    theme::{MONO, Theme, glow},
+    theme::{CODE, HEADING, LEAD, MONO, SMALL, Theme, glow},
 };
 use gpui::{
-    AnyElement, App, BoxShadow, ClickEvent, ElementId, FontWeight, Hsla, IntoElement, Role, SharedString, Stateful, TextRun, Toggled, Window, canvas, div,
-    point, prelude::*, px,
+    AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, IntoElement, Role, SharedString, Stateful, TextRun, Toggled, Window, canvas, div, point,
+    prelude::*, px,
 };
 
 pub type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
-
-/// The ring around whatever the keyboard is on.
-pub fn ring(color: Hsla) -> Vec<BoxShadow> {
-    vec![BoxShadow { color, offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(2.), inset: false }]
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Look {
@@ -33,7 +28,7 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, look: Lo
     let base = control(id, Role::Button, label.clone(), t).flex().flex_none().items_center().justify_center().font_weight(FontWeight::SEMIBOLD);
     let base = match look {
         Look::Main => {
-            let base = base.h(px(48.)).px(px(24.)).rounded(px(12.)).text_size(px(17.)).font_weight(FontWeight::BOLD);
+            let base = base.h(px(48.)).px(px(24.)).rounded(px(12.)).text_size(px(LEAD)).font_weight(FontWeight::BOLD);
             if on { base.bg(t.main_button()).text_color(t.on_button).shadow(glow(t.button_shadow, 14., 4.)) } else { base.bg(t.hover) }
         }
         Look::Plain => base.h(px(40.)).px(px(16.)).rounded(px(12.)).border_1().border_color(t.free).hover(move |s| s.bg(hover)),
@@ -41,7 +36,7 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, look: Lo
             let base = base.h(px(40.)).px(px(22.)).rounded(px(12.));
             if on { base.bg(t.ink).text_color(t.bg) } else { base.bg(t.hover) }
         }
-        Look::Small => base.h(px(30.)).px(px(12.)).rounded(px(8.)).border_1().border_color(t.free).text_size(px(14.)).hover(move |s| s.bg(hover)),
+        Look::Small => base.h(px(30.)).px(px(12.)).rounded(px(8.)).border_1().border_color(t.free).text_size(px(SMALL)).hover(move |s| s.bg(hover)),
     };
     let base = if on {
         base.cursor_pointer().on_click(click).active(move |s| s.opacity(if dark { 0.8 } else { 0.7 }))
@@ -83,7 +78,7 @@ pub fn tick_box(state: Tick, color: Hsla, t: &Theme) -> impl IntoElement {
         .size(px(16.))
         .rounded(px(3.))
         .when(on, |d| d.bg(color))
-        .when(!on, |d| d.border_1().border_color(t.ink2.opacity(if state == Tick::Fixed { 0.35 } else { 0.8 })))
+        .when(!on, |d| d.border_1().border_color(if state == Tick::Fixed { t.ink2.opacity(0.35) } else { color }))
         .child(
             canvas(
                 |_, _, _| {},
@@ -154,7 +149,7 @@ pub fn segments<T: Copy + PartialEq + 'static>(
                 .flex()
                 .items_center()
                 .rounded(px(7.))
-                .text_size(px(14.))
+                .text_size(px(SMALL))
                 .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
                 .map(|d| if on { d.bg(t.chosen).text_color(t.on_chosen) } else { d.text_color(t.ink2).hover(move |s| s.bg(hover)) })
@@ -213,7 +208,7 @@ pub fn heading(id: impl Into<ElementId>, text: impl Into<SharedString>) -> State
         .role(Role::Heading)
         .aria_level(2)
         .aria_label(text.clone())
-        .text_size(px(24.))
+        .text_size(px(HEADING))
         .line_height(px(30.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(text)
@@ -226,5 +221,34 @@ pub fn say(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<
 }
 
 pub fn mono(text: impl Into<SharedString>) -> gpui::Div {
-    div().font_family(MONO).text_size(px(13.5)).child(text.into())
+    div().font_family(MONO).text_size(px(CODE)).child(text.into())
+}
+
+/// A path on one line. Without enough room it loses its middle, because both ends say the most.
+pub fn path(text: impl Into<SharedString>) -> gpui::Div {
+    mono(text).min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis_middle()
+}
+
+/// Like `say`, with everything between backticks in the code font.
+pub fn say_code(id: impl Into<ElementId>, text: &str, color: Hsla) -> Stateful<gpui::Div> {
+    let mut runs = vec![];
+    let mut run = |family: &'static str, len| {
+        if len > 0 {
+            runs.push(TextRun { len, font: gpui::font(family), color, background_color: None, underline: None, strikethrough: None });
+        }
+    };
+    for (i, part) in text.split('`').enumerate() {
+        if i % 2 == 0 {
+            run(crate::theme::UI, part.len());
+            continue;
+        }
+        // A space as wide as a letter tears the words of a command apart.
+        for word in part.split_inclusive(' ') {
+            let letters = word.trim_end_matches(' ').len();
+            run(MONO, letters);
+            run(crate::theme::UI, word.len() - letters);
+        }
+    }
+    let plain = SharedString::from(text.replace('`', ""));
+    div().id(id).role(Role::Label).aria_label(plain.clone()).child(gpui::StyledText::new(plain).with_runs(runs))
 }

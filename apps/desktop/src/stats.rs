@@ -7,9 +7,28 @@ use bb_engine::{
 };
 use bb_rules::RuleSet;
 use jiff::{Timestamp, ToSpan, ZonedDateTime, tz::TimeZone};
-use std::collections::HashMap;
+use std::{collections::HashMap, path::PathBuf};
 
 pub const QUESTION: &str = "SELECT kind, round(sum(bytes) / 1e9, 1) AS gb, count(*) AS folders FROM removed GROUP BY kind ORDER BY gb DESC LIMIT 5";
+
+/// Questions that are ready to ask, by what the button says.
+pub const QUESTIONS: [(&str, &str); 5] = [
+    ("By kind", QUESTION),
+    ("Largest now", "SELECT path, round(bytes / 1e9, 1) AS gb, date(changed_at) AS last_used FROM found ORDER BY bytes DESC LIMIT 8"),
+    (
+        "Keeps coming back",
+        "SELECT path, count(*) AS times, round(sum(bytes) / 1e9, 1) AS gb FROM removed GROUP BY path HAVING times > 1 ORDER BY gb DESC LIMIT 8",
+    ),
+    (
+        "Biggest days",
+        "SELECT date(removed_at) AS day, round(sum(bytes) / 1e9, 1) AS gb, sum(files) AS files FROM removed GROUP BY day ORDER BY gb DESC LIMIT 8",
+    ),
+    (
+        "Low points",
+        "SELECT substr(at, 1, 7) AS month, round(min(bytes) / 1e9, 1) AS lowest_gb, round(avg(bytes) / 1e9, 1) AS average_gb FROM free_space GROUP BY month ORDER BY month DESC LIMIT 8",
+    ),
+];
+
 pub const DAY: u64 = 86_400;
 pub const DAYS: u64 = 90;
 
@@ -31,9 +50,26 @@ pub struct Stats {
     pub months: Vec<Month>,
     /// What grows back in a day: the name, its group, and how much.
     pub grows: Vec<(String, usize, u64)>,
+    /// What takes more than a day, a week and a month ago.
+    pub grew: [Option<Grew>; 3],
     pub records: Records,
     pub totals: Totals,
     pub now: u64,
+}
+
+/// How far back to look for what grew, in days.
+pub const BACK: [u64; 3] = [1, 7, 30];
+/// How many of those folders to show.
+const LARGEST: usize = 6;
+
+#[derive(Clone, Debug, Default)]
+pub struct Grew {
+    pub from: u64,
+    pub lost: Option<u64>,
+    pub more: u64,
+    /// How many folders grew, and the largest of them: where, its kind, its group, and how much.
+    pub all: usize,
+    pub folders: Vec<(PathBuf, String, usize, u64)>,
 }
 
 fn local(time: u64) -> ZonedDateTime {
@@ -77,8 +113,19 @@ impl Stats {
             }
         }
         grows.sort_by_key(|g| std::cmp::Reverse(g.2));
+        let mut grew: [Option<Grew>; 3] = Default::default();
+        for (slot, days) in grew.iter_mut().zip(BACK) {
+            *slot = store.grown_since(now.saturating_sub(days * DAY))?.map(|g| Grew {
+                from: g.from,
+                lost: g.lost,
+                more: g.more,
+                all: g.folders.len(),
+                folders: g.folders.into_iter().take(LARGEST).map(|f| (f.path, name(&f.rule).0.to_owned(), name(&f.rule).1, f.more)).collect(),
+            });
+        }
         let since = now.saturating_sub(DAYS * DAY);
         Ok(Self {
+            grew,
             samples: store.samples(since)?,
             cleanups: store.cleanups_since(since)?,
             months,
@@ -102,6 +149,15 @@ impl Stats {
         let back: u64 = self.samples.iter().zip(self.samples.iter().skip(1)).map(|(a, b)| b.1.saturating_sub(a.1)).sum();
         let cleaned: u64 = self.cleanups.iter().map(|c| c.after.saturating_sub(c.before)).sum();
         Some((lost.saturating_sub(back.saturating_sub(cleaned)) as f64 / took as f64 * DAY as f64) as u64)
+    }
+
+    /// The history is written every few minutes, or not at all without the background agent. What is
+    /// free right now is known, so the line always ends there.
+    pub fn end_with(&mut self, free: u64) {
+        if !self.samples.is_empty() && free > 0 {
+            self.samples.retain(|s| s.0 < self.now);
+            self.samples.push((self.now, free));
+        }
     }
 
     /// Days until the disk is full.
@@ -138,6 +194,26 @@ mod tests {
         assert_eq!(Stats::default().pace(), None);
         let still = Stats { samples: vec![at(0, 50), at(9, 50)], ..Stats::default() };
         assert_eq!((still.pace(), still.full_in(50 * GB)), (Some(0), None));
+    }
+
+    #[test]
+    fn the_line_ends_with_what_is_free_now() {
+        let mut stats = Stats { samples: vec![(100, 5), (200, 4)], now: 200, ..Stats::default() };
+        stats.end_with(3);
+        assert_eq!(stats.samples, [(100, 5), (200, 3)]);
+        let mut none = Stats::default();
+        none.end_with(3);
+        assert!(none.samples.is_empty(), "one point is no history");
+    }
+
+    #[test]
+    fn every_ready_question_has_an_answer() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("history.db");
+        drop(Store::open(&file).unwrap());
+        for (name, question) in QUESTIONS {
+            assert!(bb_store::ask(&file, question).is_ok(), "{name}: {:?}", bb_store::ask(&file, question));
+        }
     }
 
     #[test]

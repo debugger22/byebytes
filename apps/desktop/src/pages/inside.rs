@@ -1,13 +1,13 @@
 //! Look inside: every folder on the list, what is in it, and why it is there.
 
-use super::{line, quiet, strong};
+use super::{line, quiet, small_heading, strong};
 use crate::{
     control::{Follow, control},
-    map::group_number,
-    model::{Fate, Kind, Row},
-    parts::{Look, Tick, button, heading, headline, mono, say, segments, swatch, tick_box},
+    map::{Tiles, group_number},
+    model::{Bundle, Fate, Kind, Row, Sum},
+    parts::{Look, Tick, button, heading, headline, mono, path, say, say_code, segments, tick_box},
     shell::{Entry, Scope, Shell, on},
-    theme::mix,
+    theme::{HEADING, LEAD, SMALL, TITLE, mix},
     words::{ago, count, exact, many, short, size},
 };
 use bb_engine::bb_store::{Keep, Until, now};
@@ -19,46 +19,72 @@ use gpui::{
 use std::path::Path;
 
 const ROW: f32 = 38.;
+/// The columns on the right, the same for groups and folders.
+const WHEN: f32 = 104.;
+const SIZE: f32 = 70.;
 /// How many blocks a folder is drawn with, at most.
 const BLOCKS: u64 = 160;
+
+fn tick_of(sum: &Sum) -> Tick {
+    let free = sum.all_count - sum.kept_count;
+    match () {
+        () if free == 0 => Tick::Fixed,
+        () if sum.going_count == 0 => Tick::Off,
+        () if sum.going_count == free => Tick::On,
+        () => Tick::Some,
+    }
+}
+
+fn places(sum: &Sum) -> String {
+    let free = sum.all_count - sum.kept_count;
+    match () {
+        () if free == 0 => "Kept".into(),
+        () if sum.going_count == 0 || sum.going_count == free => many(sum.all_count, "place"),
+        () => format!("{} of {}", count(sum.going_count), many(sum.all_count, "place")),
+    }
+}
 
 impl Shell {
     pub fn inside_page(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let t = &self.theme;
         let sum = &self.model.sum;
         let title = format!("{} in {}", size(sum.going), many(sum.going_count, "place"));
-        let top =
-            div()
-                .flex()
-                .items_end()
-                .justify_between()
-                .gap(px(32.))
-                .child(div().flex_1().min_w_0().flex().flex_col().gap(px(8.)).child(headline("title", &[title], 48., t)).child(
-                    say("sub", "Untick a folder to skip it this time. Keep it, and Byebytes never touches it again.").text_size(px(16.)).text_color(t.ink2),
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .gap(px(10.))
-                        .child(
-                            button("back", "Back to the map", Look::Plain, true, t, {
-                                on(cx, |this, _, cx| {
-                                    this.inside = false;
-                                    cx.notify();
-                                })
+        let top = div()
+            .flex()
+            .items_end()
+            .justify_between()
+            .gap(px(32.))
+            .child(div().flex_1().min_w_0().flex().flex_col().gap(px(8.)).child(headline("title", &[title], TITLE, t)).child(
+                say("sub", "Untick a folder to skip it this time. Keep it, and Byebytes never touches it again.").text_size(px(LEAD)).text_color(t.ink2),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap(px(10.))
+                    .child(
+                        button("back", "Back to the map", Look::Plain, true, t, {
+                            on(cx, |this, _, cx| {
+                                this.inside = false;
+                                cx.notify();
                             })
-                            .h(px(48.)),
-                        )
-                        .child(self.clean_button(cx)),
-                );
-        let tools = div().flex().items_center().gap(px(10.)).child(div().flex_1().min_w_0().child(self.find.clone())).child(segments(
-            "sort",
-            "Order",
-            &[(false, "Largest"), (true, "Oldest")],
-            self.list.by_age,
-            t,
-            {
+                        })
+                        .h(px(48.)),
+                    )
+                    .child(self.clean_button(cx)),
+            );
+        let tools = div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(div().flex_1().min_w_0().child(self.find.clone()))
+            .child(segments("group", "Together by", &[(false, "Kind"), (true, "Project")], self.list.by_project, t, {
+                let this = cx.entity().downgrade();
+                move |by_project, _, cx| {
+                    let _ = this.update(cx, |this, cx| this.group_by(by_project, cx));
+                }
+            }))
+            .child(segments("sort", "Order", &[(false, "Largest"), (true, "Oldest")], self.list.by_age, t, {
                 let this = cx.entity().downgrade();
                 move |by_age, _, cx| {
                     let _ = this.update(cx, |this, cx| {
@@ -66,8 +92,7 @@ impl Shell {
                         this.list_again(cx);
                     });
                 }
-            },
-        ));
+            }));
         let left = div().flex_1().min_w_0().h_full().flex().flex_col().gap(px(12.)).child(tools).child(self.long_list(window, cx));
         let right = div()
             .id("facts")
@@ -77,10 +102,7 @@ impl Shell {
             .overflow_y_scroll()
             .track_scroll(&cx.global::<Follow>().scroll)
             .pb(px(28.))
-            .children(self.row_in_view().and_then(|r| self.model.rows.get(r).map(|row| (r, row))).map(|(r, row)| match &self.sleepy {
-                Some(project) => self.sleep_box(project, cx).into_any_element(),
-                None => self.folder(r, row, cx).into_any_element(),
-            }));
+            .children(self.in_view(cx));
         div()
             .size_full()
             .max_w(px(1500.))
@@ -92,6 +114,31 @@ impl Shell {
             .gap(px(22.))
             .child(top)
             .child(div().flex().flex_1().min_h_0().gap(px(40.)).child(left).child(right))
+    }
+
+    /// Everything about the line of the list that someone is on.
+    fn in_view(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if let Some(project) = &self.sleepy {
+            return Some(self.sleep_box(project, cx).into_any_element());
+        }
+        Some(match self.list.entries.get(self.list.at)? {
+            Entry::Row(r) => self.folder(self.model.rows.get(*r)?, cx).into_any_element(),
+            Entry::Kind(k) => self.whole_kind(self.model.kinds.get(*k)?, &self.found_in(self.list.at)).into_any_element(),
+            Entry::Project(p) => self.whole_project(self.list.bundles.get(*p)?, &self.found_in(self.list.at), cx).into_any_element(),
+        })
+    }
+
+    /// The rows of a group. While someone searches, only those that match.
+    fn found_in(&self, group: usize) -> Vec<usize> {
+        let is_row = |e: &&Entry| matches!(e, Entry::Row(_));
+        let below: Vec<usize> =
+            self.list.entries.iter().skip(group + 1).take_while(is_row).filter_map(|e| if let Entry::Row(r) = e { Some(*r) } else { None }).collect();
+        match self.list.entries.get(group) {
+            _ if !below.is_empty() => below,
+            Some(Entry::Kind(k)) => self.model.kinds.get(*k).map(|k| k.rows.clone().collect()).unwrap_or_default(),
+            Some(Entry::Project(p)) => self.list.bundles.get(*p).map(|b| b.rows.clone()).unwrap_or_default(),
+            _ => vec![],
+        }
     }
 
     fn long_list(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
@@ -112,10 +159,9 @@ impl Shell {
                     cx.stop_propagation();
                 }
             }))
+            .relative()
             .flex_1()
             .min_h_0()
-            .rounded(px(8.))
-            .when(self.list.focus.is_focused(window) && window.last_input_was_keyboard(), |d| d.shadow(crate::parts::ring(ink.opacity(0.5))))
             .child(
                 uniform_list(
                     "entries",
@@ -127,6 +173,9 @@ impl Shell {
                 .track_scroll(&self.list.scroll)
                 .size_full(),
             )
+            .when(self.list.focus.is_focused(window) && window.last_input_was_keyboard(), |d| {
+                d.child(div().absolute().inset(px(-4.)).rounded(px(11.)).border_2().border_color(ink.opacity(0.5)))
+            })
             .into_any_element()
     }
 
@@ -140,7 +189,7 @@ impl Shell {
             .aria_selected(now_here)
             .aria_position_in_set(at + 1)
             .aria_size_of_set(self.list.entries.len())
-            .when(now_here && self.inside, |d| d.aria_active_descendant())
+            .when(now_here && self.inside, |d| d.aria_active_descendant().bg(t.selected).rounded(px(6.)))
             .h(px(ROW))
             .w_full()
             .flex()
@@ -149,55 +198,65 @@ impl Shell {
             .px(px(8.))
             .cursor_pointer()
             .hover(move |s| s.bg(hover));
-        match entry {
-            Entry::Kind(k) => self
-                .model
-                .kinds
-                .get(k)
-                .map_or_else(|| div().into_any_element(), |kind| self.kind_entry(base.when(now_here, |d| d.bg(t.hover)), at, k, kind, cx).into_any_element()),
-            Entry::Row(r) => self.model.rows.get(r).map_or_else(
-                || div().into_any_element(),
-                |row| self.row_entry(base.rounded(px(8.)).when(now_here, |d| d.bg(t.selected)), at, r, row, cx).into_any_element(),
-            ),
-        }
+        let line = match entry {
+            Entry::Kind(k) => self.model.kinds.get(k).map(|kind| {
+                let free = kind.sum.all_count - kind.sum.kept_count;
+                let state = if kind.tool_only { Tick::Fixed } else { tick_of(&kind.sum) };
+                let note = match () {
+                    () if kind.tool_only && free > 0 => "Use its own tool".into(),
+                    () => places(&kind.sum),
+                };
+                self.group_entry(base, at, entry, &kind.name, note, &kind.sum, state, group_number(kind.group), cx).into_any_element()
+            }),
+            Entry::Project(p) => self.list.bundles.get(p).map(|bundle| {
+                let sum = self.model.sum_of(&bundle.rows);
+                let state = if bundle.rows.iter().any(|r| self.can_tick(*r)) { tick_of(&sum) } else { Tick::Fixed };
+                self.group_entry(base, at, entry, &bundle.name, places(&sum), &sum, state, 0, cx).into_any_element()
+            }),
+            Entry::Row(r) => self.model.rows.get(r).map(|row| self.row_entry(base, at, r, row, cx).into_any_element()),
+        };
+        line.unwrap_or_else(|| div().into_any_element())
     }
 
-    fn kind_entry(&self, base: gpui::Stateful<gpui::Div>, at: usize, k: usize, kind: &Kind, cx: &Context<Self>) -> impl IntoElement {
+    fn can_tick(&self, row: usize) -> bool {
+        self.model.rows.get(row).is_some_and(|r| r.fate == Fate::Free && self.model.kinds.get(r.kind).is_some_and(|k| !k.tool_only))
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "a line is made of this much")]
+    fn group_entry(
+        &self,
+        base: gpui::Stateful<gpui::Div>,
+        at: usize,
+        entry: Entry,
+        name: &str,
+        note: String,
+        sum: &Sum,
+        state: Tick,
+        group: usize,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let t = &self.theme;
-        let sum = &kind.sum;
-        let free = sum.all_count - sum.kept_count;
-        let state = match () {
-            () if kind.tool_only || free == 0 => Tick::Fixed,
-            () if sum.going_count == 0 => Tick::Off,
-            () if sum.going_count == free => Tick::On,
-            () => Tick::Some,
-        };
-        let open = self.list.open.contains(&kind.name);
-        let places = many(sum.all_count, "place");
-        let note = match () {
-            () if free == 0 => "Kept".into(),
-            () if kind.tool_only => format!("{places}, only its own tool can remove them"),
-            () if sum.going_count == 0 => format!("{places}, not ticked"),
-            () if sum.going_count == free => places,
-            () => format!("{} of {places}", count(sum.going_count)),
-        };
-        let total = if sum.going > 0 { sum.going } else { sum.left() };
+        let open = self.is_open(entry) || !self.find.read(cx).text().trim().is_empty();
+        let total = sum.shown();
         base.border_t_1()
             .border_color(t.line)
-            .aria_label(SharedString::from(format!("{}, {note}, {}", kind.name, size(total))))
+            .aria_label(SharedString::from(format!("{name}, {note}, {}", size(total))))
             .aria_expanded(open)
             .aria_toggled(if state == Tick::On { Toggled::True } else { Toggled::False })
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 window.focus(&this.list.focus, cx);
                 this.go_to(at, cx);
-                this.open_kind(k, !open, cx);
+                this.open_group(entry, !open, cx);
             }))
-            .child(self.box_for(at, state, group_number(kind.group), cx, move |this, cx| this.flip_kind(k, cx)))
-            .child(swatch(group_number(kind.group), t))
-            .child(strong(kind.name.clone()).flex_none())
             .child(arrow(open, t.ink2))
-            .child(quiet(note, t).flex_1().min_w_0().truncate().text_size(px(14.)))
-            .child(strong(size(total)).flex_none().when(sum.going == 0, |d| d.text_color(t.ink2)))
+            .child(self.box_for(at, state, group, cx, move |this, cx| match entry {
+                Entry::Kind(k) => this.flip_kind(k, cx),
+                Entry::Project(p) => this.flip_project(p, cx),
+                Entry::Row(r) => this.flip_row(r, cx),
+            }))
+            .child(strong(name.to_owned()).flex_1().min_w_0().truncate())
+            .child(quiet(note, t).flex_none().w(px(WHEN)).text_size(px(SMALL)))
+            .child(strong(size(total)).flex_none().w(px(SIZE)).text_right().when(sum.going == 0, |d| d.text_color(t.ink2)))
     }
 
     fn row_entry(&self, base: gpui::Stateful<gpui::Div>, at: usize, r: usize, row: &Row, cx: &Context<Self>) -> impl IntoElement {
@@ -215,7 +274,11 @@ impl Shell {
             Fate::Held => "On hold".into(),
             Fate::Free => ago(row.changed, now()),
         };
-        base.pl(px(36.))
+        // In a project, everything starts with the same folder.
+        let inside = row.project.as_ref().filter(|_| self.list.by_project).and_then(|p| row.path.strip_prefix(p).ok());
+        let name = inside.map_or_else(|| row.shown.clone(), |p| p.display().to_string());
+        // Below the box and the name of its group.
+        base.pl(px(32.))
             .when(row.fate != Fate::Free, |d| d.opacity(0.72))
             .aria_label(SharedString::from(format!("{}, {when}, {}", row.shown, exact(row.frees))))
             .aria_toggled(if state == Tick::On { Toggled::True } else { Toggled::False })
@@ -224,9 +287,9 @@ impl Shell {
                 this.go_to(at, cx);
             }))
             .child(self.box_for(at, state, kind.map_or(0, |k| group_number(k.group)), cx, move |this, cx| this.flip_row(r, cx)))
-            .child(mono(row.shown.clone()).flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis_middle())
-            .child(quiet(when, t).flex_none().w(px(106.)).text_size(px(14.)))
-            .child(div().flex_none().w(px(66.)).text_right().text_size(px(14.)).child(exact(row.frees)))
+            .child(path(name).flex_1())
+            .child(quiet(when, t).flex_none().w(px(WHEN)).text_size(px(SMALL)))
+            .child(div().flex_none().w(px(SIZE)).text_right().child(exact(row.frees)))
     }
 
     /// The box in a line of the list. The keyboard and screen readers use the line itself.
@@ -246,11 +309,10 @@ impl Shell {
             .child(tick_box(state, t.mark(group), t))
     }
 
-    fn folder(&self, r: usize, row: &Row, cx: &Context<Self>) -> impl IntoElement {
+    fn folder(&self, row: &Row, cx: &Context<Self>) -> impl IntoElement {
         let t = &self.theme;
         let (facts, notes, back) = self.facts(row);
         let kind = self.model.kinds.get(row.kind);
-        let path = row.path.clone();
         let list_of = row.path.clone();
         let head = div()
             .flex()
@@ -269,30 +331,22 @@ impl Shell {
                             .aria_label(SharedString::from(row.shown.clone()))
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(16.))
+                            .text_size(px(LEAD))
                             .font_weight(FontWeight::SEMIBOLD),
                     )
-                    .child(div().flex_none().text_size(px(26.)).line_height(px(32.)).font_weight(FontWeight::SEMIBOLD).child(exact(row.frees))),
+                    .child(div().flex_none().text_size(px(HEADING)).line_height(px(30.)).font_weight(FontWeight::SEMIBOLD).child(exact(row.frees))),
             )
             .child(say("meta", format!("{}, last used {}", many(row.files, "file"), ago(row.changed, now()).to_lowercase())).text_color(t.ink2));
         let again = kind.is_some_and(|k| !k.tool_only && matches!(k.group, Group::Rebuild | Group::Download)) && row.fate == Fate::Free;
-        let project = self.project_of(r).filter(|_| again && !self.is_busy());
+        let project = row.project.clone().filter(|_| again && !self.is_busy());
         let buttons = div()
             .flex()
             .flex_wrap()
             .gap(px(8.))
-            .child(button("open", "Open the folder", Look::Small, true, t, on(cx, move |_, _, cx| cx.reveal_path(&path))))
-            .child(button("save", "Save the full file list", Look::Small, true, t, on(cx, move |this, _, cx| this.save_file_list(list_of.clone(), cx))))
-            .children(project.map(|project| {
-                let label = format!("Put {} to sleep", project.file_name().unwrap_or_default().to_string_lossy());
-                button("sleepy", label, Look::Small, true, t, {
-                    on(cx, move |this, _, cx| {
-                        this.sleepy = Some(project.clone());
-                        cx.notify();
-                    })
-                })
-            }));
-        let why = div().flex_1().min_w_0().flex().flex_col().gap(px(5.)).child(strong("Why it is on the list")).children(
+            .children(self.open_and_copy(&row.path, cx))
+            .child(button("save", "Save the file list", Look::Small, true, t, on(cx, move |this, _, cx| this.save_file_list(list_of.clone(), cx))))
+            .children(project.map(|project| self.sleep_button(&project, cx)));
+        let why = div().flex_1().min_w(px(236.)).flex().flex_col().gap(px(5.)).child(small_heading("Why it is on the list")).children(
             facts.iter().map(|f| (f, false)).chain(notes.iter().map(|n| (n, true))).enumerate().map(|(i, (text, note))| {
                 let color = if note { t.amber_text } else { t.mark(1) };
                 say(("fact", i), text.clone()).flex().items_start().gap(px(8.)).map(|d| {
@@ -302,24 +356,138 @@ impl Shell {
             }),
         );
         let how = kind.map(super::clean::how).unwrap_or_default();
+        let command = back.clone();
         let back = div()
             .flex_1()
-            .min_w_0()
+            .min_w(px(236.))
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(strong("To get it back"))
-            .when(!back.is_empty(), |d| d.child(div().flex().child(mono(back).px(px(10.)).py(px(4.)).rounded(px(7.)).bg(t.code).text_color(t.code_ink))))
-            .child(say("how", how).text_size(px(14.)).text_color(t.ink2));
+            .child(small_heading("To get it back"))
+            .when(!back.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(8.))
+                        .child(mono(back).min_w_0().px(px(10.)).py(px(4.)).rounded(px(7.)).bg(t.code).text_color(t.code_ink))
+                        .child(self.copy_button("copy-command", "Copy", command, cx)),
+                )
+            })
+            .child(say_code("how", &how, t.ink2).text_size(px(SMALL)));
         div()
             .flex()
             .flex_col()
             .gap(px(20.))
             .child(head)
-            .child(self.made_of(row, cx))
+            .child(self.made_of(row))
             .child(buttons)
-            .child(div().flex().gap(px(32.)).child(why).child(back))
-            .child(self.keep_box(r, row, cx))
+            .child(div().flex().flex_wrap().gap_x(px(32.)).gap_y(px(20.)).child(why).child(back))
+            .child(self.keep_box(row, cx))
+    }
+
+    fn copy_button(&self, id: &'static str, label: &'static str, text: String, cx: &Context<Self>) -> impl IntoElement {
+        let is_done = self.copied.as_ref().is_some_and(|c| *c == text);
+        // Wide enough for both, so nothing beside it moves.
+        button(id, if is_done { "Copied" } else { label }, Look::Small, true, &self.theme, on(cx, move |this, _, cx| this.copy(text.clone(), cx)))
+            .min_w(px(74.))
+    }
+
+    fn open_and_copy(&self, folder: &Path, cx: &Context<Self>) -> Vec<AnyElement> {
+        let (open, text) = (folder.to_owned(), folder.display().to_string());
+        vec![
+            button("open", "Open the folder", Look::Small, true, &self.theme, on(cx, move |_, _, cx| cx.reveal_path(&open))).into_any_element(),
+            self.copy_button("copy-path", "Copy path", text, cx).into_any_element(),
+        ]
+    }
+
+    fn sleep_button(&self, project: &Path, cx: &Context<Self>) -> AnyElement {
+        let label = format!("Put {} to sleep", project.file_name().unwrap_or_default().to_string_lossy());
+        let project = project.to_owned();
+        button("sleepy", label, Look::Small, true, &self.theme, {
+            on(cx, move |this, _, cx| {
+                this.sleepy = Some(project.clone());
+                cx.notify();
+            })
+        })
+        .into_any_element()
+    }
+
+    /// The name and size of a group, as large as those of one folder.
+    fn group_head(&self, name: &str, sum: &Sum) -> impl IntoElement {
+        div()
+            .flex()
+            .justify_between()
+            .gap(px(16.))
+            .child(heading("group-name", name.to_owned()).flex_1().min_w_0())
+            .child(heading("group-size", size(sum.shown())).flex_none())
+    }
+
+    fn whole_kind(&self, kind: &Kind, found: &[usize]) -> impl IntoElement {
+        let t = &self.theme;
+        let rows: Vec<&Row> = found.iter().filter_map(|r| self.model.rows.get(*r)).collect();
+        let lines = rows.iter().map(|r| Slice { name: r.shown.clone(), note: ago(r.changed, now()), used: r.frees, group: group_number(kind.group) }).collect();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(20.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(self.group_head(&kind.name, &self.model.sum_of(found)))
+                    .child(say_code("group-how", &super::clean::how(kind), t.ink2).text_size(px(LEAD))),
+            )
+            .child(self.slices(&kind.name, lines, false))
+    }
+
+    fn whole_project(&self, bundle: &Bundle, found: &[usize], cx: &Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        let rows: Vec<&Row> = found.iter().filter_map(|r| self.model.rows.get(*r)).collect();
+        let sum = self.model.sum_of(found);
+        let last = ago(rows.iter().filter_map(|r| r.changed).max(), now()).to_lowercase();
+        let (about, name) = match &bundle.project {
+            Some(p) => (format!("Last used {last}. Everything here can be made again."), short(p, &self.env.home)),
+            None => ("Caches and tools that no single project owns.".into(), String::new()),
+        };
+        let lines = rows.iter().map(|r| {
+            let kind = self.model.kinds.get(r.kind);
+            let inside = bundle.project.as_ref().and_then(|p| r.path.strip_prefix(p).ok());
+            let name = inside.map_or_else(|| r.shown.clone(), |p| p.display().to_string());
+            Slice { name, note: kind.map(|k| k.name.clone()).unwrap_or_default(), used: r.frees, group: kind.map_or(0, |k| group_number(k.group)) }
+        });
+        let project = bundle.project.clone();
+        let is_kept = sum.left() == 0;
+        let buttons = project.filter(|_| !self.is_busy()).map(|project| {
+            let keep = project.clone();
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .children(self.open_and_copy(&project, cx))
+                .when(!self.sleeps(&project).is_empty(), |d| d.child(self.sleep_button(&project, cx)))
+                .when(!is_kept, |d| {
+                    d.child(button("keep-project", "Keep all of it", Look::Small, true, t, {
+                        on(cx, move |this, _, cx| this.keep(Keep::Path(keep.clone()), Until::Forever, cx))
+                    }))
+                })
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(20.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(self.group_head(&bundle.name, &sum))
+                    .when(!name.is_empty(), |d| d.child(mono(name).text_color(t.ink2)))
+                    .child(say("group-how", if is_kept { "You keep all of it.".into() } else { about }).text_size(px(LEAD)).text_color(t.ink2)),
+            )
+            .child(self.slices(&bundle.name, lines.collect(), true))
+            .children(buttons)
     }
 
     /// Everything that goes when a project sleeps, before it does.
@@ -343,7 +511,7 @@ impl Shell {
                     .child(heading("sleep-title", format!("Put {name} to sleep?")))
                     .child(heading("sleep-size", size(total))),
             )
-            .child(say("sleep-how", words).text_size(px(16.)).text_color(t.ink2))
+            .child(say("sleep-how", words).text_size(px(LEAD)).text_color(t.ink2))
             .child(
                 div()
                     .children(rows.iter().take(12).enumerate().map(|(i, row)| {
@@ -374,62 +542,65 @@ impl Shell {
     }
 
     /// The folder as blocks, by what is in it.
-    fn made_of(&self, row: &Row, _: &Context<Self>) -> impl IntoElement {
+    fn made_of(&self, row: &Row) -> AnyElement {
         let t = &self.theme;
         let group = self.model.kinds.get(row.kind).map_or(0, |k| group_number(k.group));
         let parts = match &self.list.parts {
             Some((path, Some(parts))) if *path == row.path => parts.clone(),
-            _ => return div().h(px(120.)).child(quiet("Looking inside", t)),
+            _ => return div().h(px(120.)).child(quiet("Looking inside", t)).into_any_element(),
         };
-        let whole: u64 = parts.iter().map(|p| p.size.used).sum();
+        let name = |p: &bb_scan::Part| p.name.as_ref().map_or("Loose files".into(), |n| n.display().to_string());
+        let lines = parts.iter().map(|p| Slice { name: name(p), note: many(p.size.files, "file"), used: p.size.used, group }).collect();
+        self.slices(&row.shown, lines, false).into_any_element()
+    }
+
+    /// Something as blocks, by what is in it, with a line for each of the largest.
+    fn slices(&self, whole: &str, mut lines: Vec<Slice>, by_group: bool) -> impl IntoElement {
+        let t = &self.theme;
+        let total: u64 = lines.iter().map(|l| l.used).sum();
         let unit = [1u64, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000]
             .map(|mb| mb * 1_000_000)
             .into_iter()
-            .find(|u| whole / u <= BLOCKS)
+            .find(|u| total / u <= BLOCKS)
             .unwrap_or(10_000_000_000);
         // Up to six by name, and the rest together.
-        let shown = parts.len().min(if parts.len() > 7 { 6 } else { 7 });
-        let (first, rest) = parts.split_at(shown);
-        let mut lines: Vec<(String, u64, u64)> =
-            first.iter().map(|p| (p.name.as_ref().map_or("Loose files".into(), |n| n.display().to_string()), p.size.used, p.size.files)).collect();
-        if !rest.is_empty() {
-            lines.push((format!("{} more", count(rest.len() as u64)), rest.iter().map(|p| p.size.used).sum(), rest.iter().map(|p| p.size.files).sum()));
+        if lines.len() > 7 {
+            let rest = lines.split_off(6);
+            let group = rest.first().map_or(0, |l| l.group);
+            lines.push(Slice { name: String::new(), note: format!("and {} more", count(rest.len() as u64)), used: rest.iter().map(|l| l.used).sum(), group });
         }
-        let (from, to) = t.group(group);
+        // From one end of the group's colours to the other, or each in the colour of its own group.
         let last = (lines.len().max(2) - 1) as f32;
-        let color = move |i: usize| mix(from, to, i as f32 / last);
-        let blocks: Vec<usize> = lines.iter().enumerate().flat_map(|(i, l)| std::iter::repeat_n(i, ((l.1 + unit / 2) / unit) as usize)).collect();
-        let label = format!("What is inside {}", row.shown);
+        let color = |i: usize, group: usize| {
+            if by_group { t.mark(group).opacity(1. - 0.45 * i as f32 / last) } else { mix(t.group(group).0, t.group(group).1, i as f32 / last) }
+        };
+        let colors: Vec<gpui::Hsla> = lines.iter().enumerate().map(|(i, l)| color(i, l.group)).collect();
+        let blocks = lines.iter().zip(&colors).flat_map(|(l, c)| std::iter::repeat_n(*c, ((l.used + unit / 2) / unit) as usize));
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(
-                div()
-                    .id("made-of")
-                    .role(Role::Image)
-                    .aria_label(SharedString::from(label))
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(3.))
-                    .children(blocks.into_iter().map(|i| div().flex_none().size(px(18.)).rounded(px(4.)).bg(color(i)))),
-            )
-            .child(quiet(format!("One block is {}", size(unit)), t).text_size(px(14.)))
-            .child(div().children(lines.into_iter().enumerate().map(|(i, (name, used, files))| {
+            .child(div().id("made-of").role(Role::Image).aria_label(SharedString::from(format!("What is inside {whole}"))).child(Tiles(blocks.collect())))
+            .child(quiet(format!("One block is {}", size(unit)), t).text_size(px(SMALL)))
+            .child(div().children(lines.into_iter().zip(colors).enumerate().map(|(i, (one, color))| {
                 line(t)
                     .id(("part", i))
                     .role(Role::ListItem)
-                    .aria_label(SharedString::from(format!("{name}, {}, {}", many(files, "file"), exact(used))))
+                    .aria_label(SharedString::from(format!("{}, {}, {}", one.name, one.note, exact(one.used)).trim_start_matches(", ").to_owned()))
                     .gap(px(10.))
                     .min_h(px(34.))
-                    .child(div().flex_none().size(px(13.)).rounded(px(4.)).bg(color(i)))
-                    .child(mono(name).flex_1().min_w_0().truncate())
-                    .child(quiet(many(files, "file"), t).flex_none().text_size(px(14.)))
-                    .child(div().flex_none().w(px(70.)).text_right().child(exact(used)))
+                    .child(div().flex_none().size(px(13.)).rounded(px(4.)).bg(color))
+                    .map(|d| match one.name.is_empty() {
+                        true => d.child(quiet(one.note, t).flex_1()),
+                        false => {
+                            d.child(path(one.name).flex_1()).child(quiet(one.note, t).flex_none().max_w(gpui::relative(0.45)).truncate().text_size(px(SMALL)))
+                        }
+                    })
+                    .child(div().flex_none().w(px(SIZE)).text_right().child(exact(one.used)))
             })))
     }
 
-    fn keep_box(&self, r: usize, row: &Row, cx: &Context<Self>) -> impl IntoElement {
+    fn keep_box(&self, row: &Row, cx: &Context<Self>) -> impl IntoElement {
         let t = &self.theme;
         let frame = div().p(px(16.)).rounded(px(14.)).bg(t.raise).border_1().border_color(t.line).flex().flex_col().items_start().gap(px(12.));
         if row.fate == Fate::Kept {
@@ -438,7 +609,7 @@ impl Shell {
         if row.fate != Fate::Free {
             return frame.child(strong(if row.fate == Fate::Held { "It is on hold. You can still put it back." } else { "It is gone." }));
         }
-        let project = self.project_of(r);
+        let project = row.project.clone();
         let kind = self.model.kinds.get(row.kind);
         let mut scopes = vec![(Scope::This, "Only this".to_owned())];
         if let Some(p) = &project {
@@ -450,7 +621,7 @@ impl Shell {
         let (path, rules) = (row.path.clone(), kind.map(|k| k.rules.clone()).unwrap_or_default());
         let this = cx.entity().downgrade();
         frame
-            .child(strong("Want to keep it?"))
+            .child(small_heading("Want to keep it?"))
             .child(div().id("scope").role(Role::RadioGroup).aria_label("What to keep").flex().flex_col().children(scopes.into_iter().enumerate().map(
                 |(i, (scope, label))| {
                     let on = self.list.scope == scope;
@@ -535,6 +706,14 @@ impl Shell {
             .child(strong(words))
             .children(keep.map(|keep| button("stop", "Stop keeping it", Look::Small, true, t, on(cx, move |this, _, cx| this.stop_keeping(keep.clone(), cx)))))
     }
+}
+
+/// One part of a folder, a kind or a project.
+struct Slice {
+    name: String,
+    note: String,
+    used: u64,
+    group: usize,
 }
 
 pub fn radio(on: bool, t: &crate::theme::Theme) -> impl IntoElement {

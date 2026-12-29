@@ -3,8 +3,9 @@
 use super::{line, page, quiet, strong};
 use crate::{
     model::Fate,
-    parts::{Look, Tick, button, check, heading, headline, say},
+    parts::{Look, Tick, button, check, heading, headline, path, say},
     shell::{Shell, on},
+    theme::{LEAD, SMALL, TITLE},
     words::{ago, exact, many, short, size},
 };
 use bb_engine::{bb_store::now, talk::Ticked};
@@ -74,8 +75,8 @@ impl Shell {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(headline("title", &[title], 48., t))
-                    .child(say("sub", words).max_w(px(640.)).text_size(px(16.)).text_color(t.ink2)),
+                    .child(headline("title", &[title], TITLE, t))
+                    .child(say("sub", words).max_w(px(640.)).text_size(px(LEAD)).text_color(t.ink2)),
             )
             .when(!finished.is_empty(), |d| {
                 let on_now = !going.is_empty() && !self.is_busy();
@@ -111,14 +112,15 @@ impl Shell {
         let cells = |first: Div, by: Div, state: Div, when: Div, bytes: Div| {
             [
                 first.flex_1().min_w_0(),
-                by.flex_none().w(px(140.)),
-                state.flex_none().w(px(290.)).min_w_0(),
-                when.flex_none().w(px(130.)),
-                bytes.flex_none().w(px(80.)).text_right(),
+                by.flex_none().w(px(104.)),
+                state.flex_none().w(gpui::relative(0.26)).min_w_0(),
+                when.flex_none().w(px(112.)),
+                bytes.flex_none().w(px(66.)).text_right(),
             ]
         };
-        let small = |text: &'static str| quiet(text, t).text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD);
-        let head = div().flex().gap(px(12.)).py(px(6.)).child(div().flex_none().w(px(34.))).children(cells(
+        let small = |text: &'static str| quiet(text, t).text_size(px(SMALL)).font_weight(FontWeight::SEMIBOLD);
+        // Without boxes to tick, the names start at the edge like everything else.
+        let head = div().flex().gap(px(12.)).py(px(6.)).when(ticks, |d| d.child(div().flex_none().w(px(16.)))).children(cells(
             small("Worktree"),
             small("Made by"),
             small("State of the work"),
@@ -142,8 +144,8 @@ impl Shell {
                 };
                 let first_file = tree.examples.first().map(|f| format!("Such as {f}"));
                 let when = ago(tree.size.changed, now());
-                let path = tree.path.clone();
-                let off = self.trees_off.contains(&path);
+                let folder = tree.path.clone();
+                let off = self.trees_off.contains(&folder);
                 let label = format!("{name}, {}, {state}, {when}, {}", made_by(&tree.path), exact(tree.size.frees));
                 line(t)
                     .id(("tree", i))
@@ -152,28 +154,28 @@ impl Shell {
                     .items_start()
                     .gap(px(12.))
                     .py(px(10.))
-                    .child(div().flex_none().w(px(34.)).pt(px(3.)).pl(px(10.)).when(ticks, |d| {
+                    .when(ticks, |d| {
                         let tick = if off { Tick::Off } else { Tick::On };
-                        d.child(check(
+                        d.child(div().flex_none().w(px(16.)).pt(px(3.)).child(check(
                             ("tree-tick", i),
                             SharedString::from(format!("Remove {name}")),
                             tick,
-                            t.mark(0),
+                            t.mark(2),
                             t,
                             on(cx, move |this, _, cx| {
-                                if !this.trees_off.remove(&path) {
-                                    this.trees_off.insert(path.clone());
+                                if !this.trees_off.remove(&folder) {
+                                    this.trees_off.insert(folder.clone());
                                 }
                                 cx.notify();
                             }),
-                        ))
-                    }))
+                        )))
+                    })
                     .children(cells(
-                        div().child(strong(name).truncate()).child(quiet(place, t).text_size(px(14.)).truncate()),
+                        div().child(strong(name).truncate()).child(path(place).text_color(t.ink2)),
                         div().child(made_by(&tree.path)),
                         div()
                             .map(|d| if ticks { d.child(SharedString::from(state)) } else { d.child(strong(state).text_color(t.amber_text)) })
-                            .children(first_file.map(|f| quiet(f, t).text_size(px(14.)).truncate())),
+                            .children(first_file.map(|f| quiet(f, t).text_size(px(SMALL)).truncate())),
                         div().child(SharedString::from(when)),
                         div().child(exact(tree.size.frees)),
                     ))

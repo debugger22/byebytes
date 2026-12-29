@@ -1,12 +1,13 @@
 //! Schedule: how often Byebytes cleans by itself, and what it may take.
 
-use super::{page, quiet, strong};
+use super::{page, quiet, small_heading, strong};
 use crate::{
     control::control,
     model::Model,
-    parts::{Look, Tick, button, check, heading, headline, link, say, segments},
+    parts::{Look, Tick, button, check, heading, headline, link, say, say_code, segments},
     shell::{Page, Shell, on},
     stats::Stats,
+    theme::{LEAD, SMALL, TITLE},
     words::size,
 };
 use bb_engine::bb_store::{Every, Settings, next_cleanup};
@@ -57,7 +58,17 @@ impl Shell {
         let t = &self.theme;
         let s = &self.known.settings;
         let at = format!("at {:02}:00.", s.hour);
+        let is_off = self.agent == Some(false);
+        let when = match s.clean {
+            Every::Day => "every day",
+            Every::Week => "every Sunday",
+            Every::Month => "on the last Sunday of the month",
+            Every::Off => "",
+        };
+        let turn_on = format!("Byebytes is not running in the background. Turn it on, and it cleans {when} {at}");
         let (title, words) = match s.clean {
+            // The plan below is only a plan, so it cannot be the headline.
+            _ if is_off && s.clean != Every::Off => (vec!["Nothing runs".into(), "by itself yet.".into()], turn_on.as_str()),
             Every::Day => (vec!["Every day".into(), at], "For small disks and busy build folders."),
             Every::Week => (vec!["Every Sunday".into(), at], "A good fit for most people. It runs quietly and tells you what it removed."),
             Every::Month => (vec!["Last Sunday".into(), at], "Once a month, for disks with room to spare."),
@@ -65,18 +76,29 @@ impl Shell {
         };
         let left = div()
             .flex_none()
-            .w(px(400.))
+            .w(px(372.))
             .flex()
             .flex_col()
             .gap(px(26.))
-            .child(div().flex().flex_col().gap(px(10.)).child(headline("title", &title, 48., t)).child(say("sub", words).text_size(px(16.)).text_color(t.ink2)))
-            .when(self.agent == Some(false), |d| d.child(self.needs_agent(cx)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(headline("title", &title, TITLE, t))
+                    .child(say("sub", words.to_owned()).text_size(px(LEAD)).text_color(t.ink2))
+                    .when(is_off && s.clean != Every::Off, |d| {
+                        let turn = on(cx, |this, _, cx| this.agent_command("on", cx));
+                        d.child(button("agent-on", "Turn it on", Look::Main, true, t, turn).mt(px(6.)))
+                    }),
+            )
+            .when(is_off && s.clean == Every::Off, |d| d.child(self.needs_agent(cx)))
             .child(self.how_often(cx))
             .child(self.what_it_may(cx))
             .child(self.when_it_runs(cx))
             .child(self.hints(cx));
         page("schedule-page", cx)
-            .child(div().max_w(px(1400.)).mx_auto().flex().items_start().gap(px(52.)).child(left).child(div().flex_1().min_w_0().child(self.calendar())))
+            .child(div().max_w(px(1400.)).mx_auto().flex().items_start().gap(px(44.)).child(left).child(div().flex_1().min_w_0().child(self.calendar())))
     }
 
     fn needs_agent(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -90,7 +112,9 @@ impl Shell {
             .flex()
             .items_center()
             .gap(px(14.))
-            .child(say("agent-off", "Byebytes is not running in the background, so nothing here can happen by itself.").flex_1().min_w_0().text_size(px(14.)))
+            .child(
+                say("agent-off", "Byebytes is not running in the background, so it cannot tell you anything either.").flex_1().min_w_0().text_size(px(SMALL)),
+            )
             .child(button("agent-on", "Turn it on", Look::Small, true, t, on(cx, |this, _, cx| this.agent_command("on", cx))))
     }
 
@@ -107,7 +131,7 @@ impl Shell {
             let hover = t.hover;
             control(("every", i), Role::RadioButton, format!("{name}, {when}"), t)
                 .aria_toggled(if now { Toggled::True } else { Toggled::False })
-                .w(px(196.))
+                .w(px(182.))
                 .p(px(13.))
                 .rounded(px(12.))
                 .border_1()
@@ -117,9 +141,9 @@ impl Shell {
                 .cursor_pointer()
                 .on_click(on(cx, move |this, _, cx| this.change_settings(|s| s.clean = every, cx)))
                 .child(div().flex().items_center().gap(px(8.)).child(super::inside::radio(now, t)).child(strong(name)))
-                .child(quiet(when, t).text_size(px(14.)))
+                .child(quiet(when, t).text_size(px(SMALL)))
         };
-        div().flex().flex_col().gap(px(8.)).child(strong("How often")).child(
+        div().flex().flex_col().gap(px(8.)).child(small_heading("How often")).child(
             div()
                 .id("how-often")
                 .role(Role::RadioGroup)
@@ -142,8 +166,8 @@ impl Shell {
             .items_start()
             .gap(px(10.))
             .py(px(4.))
-            .child(check(id, text, if now { Tick::On } else { Tick::Off }, t.mark(0), t, click).mt(px(3.)))
-            .child(div().flex_1().min_w_0().child(text))
+            .child(check(id, text.replace('`', ""), if now { Tick::On } else { Tick::Off }, t.mark(0), t, click).mt(px(3.)))
+            .child(say_code(SharedString::from(format!("{id}-words")), text, t.ink).flex_1().min_w_0())
     }
 
     fn what_it_may(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -153,17 +177,17 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(4.))
-            .child(strong("What it may clean by itself"))
+            .child(small_heading("What it may clean by itself"))
             .child(
                 div()
                     .flex()
                     .gap(px(10.))
                     .py(px(4.))
                     .child(div().mt(px(3.)).opacity(0.5).child(crate::parts::tick_box(Tick::On, t.mark(0), t)))
-                    .child("Rebuilds itself, such as target, DerivedData and .next"),
+                    .child(say_code("rebuilds", "Rebuilds itself, like `target` and `.next`", t.ink).flex_1().min_w_0()),
             )
-            .child(self.option("downloads", "Downloads again, such as node_modules and package caches", s.downloads, cx, |s| s.downloads = !s.downloads))
-            .child(say("asks", "Kinds set to Ask, worktrees, emulators and AI models are never cleaned on a schedule.").text_size(px(14.)).text_color(t.ink2))
+            .child(self.option("downloads", "Downloads again, like `node_modules` and package caches", s.downloads, cx, |s| s.downloads = !s.downloads))
+            .child(say("asks", "Kinds set to Ask, worktrees, emulators and AI models are never cleaned on a schedule.").text_size(px(SMALL)).text_color(t.ink2))
     }
 
     fn when_it_runs(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -175,7 +199,7 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(4.))
-            .child(strong("When it runs"))
+            .child(small_heading("When it runs"))
             .child(row("After").child(segments(
                 "hour",
                 "The hour it is due",
@@ -186,7 +210,7 @@ impl Shell {
                     let _ = one.update(cx, |this, cx| this.change_settings(|s| s.hour = hour, cx));
                 },
             )))
-            .child(row("Also when less is free than").child(segments(
+            .child(row("Or if less is free than").child(segments(
                 "free",
                 "Clean when less than this is free",
                 &[(None, "Off"), (Some(20 * GB), "20"), (Some(40 * GB), "40"), (Some(80 * GB), "80 GB")],
@@ -198,7 +222,7 @@ impl Shell {
             )))
             .child(
                 say("waits", "It waits until the computer is plugged in and idle, and skips everything you keep and anything that is in use.")
-                    .text_size(px(14.))
+                    .text_size(px(SMALL))
                     .text_color(t.ink2),
             )
             .child(div().flex().child(link("to-keep", "See what you keep", t, on(cx, |this, _, cx| this.go(Page::Keep, cx)))))
@@ -211,14 +235,14 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(4.))
-            .child(strong("Tell me"))
+            .child(small_heading("Tell me"))
             .child(self.option("low", "When the disk is almost full", s.warn_low, cx, |s| s.warn_low = !s.warn_low))
             .child(self.option("dropping", "When free space drops fast", s.warn_dropping, cx, |s| s.warn_dropping = !s.warn_dropping))
             .child(
                 self.option("built-up", "When a lot can be cleaned safely, at most once a week", s.warn_built_up, cx, |s| s.warn_built_up = !s.warn_built_up),
             )
             .child(self.option("updates", "When a newer version is out", s.updates, cx, |s| s.updates = !s.updates))
-            .child(say("limit", "At most one message a day, unless the disk is almost full.").text_size(px(14.)).text_color(t.ink2))
+            .child(say("limit", "At most one message a day, unless the disk is almost full.").text_size(px(SMALL)).text_color(t.ink2))
             .when(self.agent == Some(true), |d| {
                 d.child(div().flex().pt(px(8.)).child(button("agent-off", "Stop running in the background", Look::Small, true, t, {
                     on(cx, |this, _, cx| this.agent_command("off", cx))
@@ -228,40 +252,50 @@ impl Shell {
 
     fn calendar(&self) -> impl IntoElement {
         let t = &self.theme;
+        let is_off = self.agent == Some(false);
         let today = ZonedDateTime::now();
         let (ready, a_day) = expected(&self.model, self.stats.as_deref(), &self.known.settings);
         let days = weeks(&today, &self.known.settings, self.known.skipped, ready, a_day);
-        let names = div().flex().gap(px(6.)).children(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(|d| quiet(d, t).flex_1().text_size(px(14.))));
+        let names =
+            div().flex().gap(px(6.)).children(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(|d| quiet(d, t).flex_1().pl(px(9.)).text_size(px(SMALL))));
         let rows = days.chunks(7).enumerate().map(|(w, week)| {
             div().flex().gap(px(6.)).children(week.iter().enumerate().map(|(d, (day, due))| {
                 let is_today = day.date() == today.date();
                 let past = day.date() < today.date();
                 let first = w == 0 && d == 0 || day.day() == 1;
-                let number = if first { day.strftime("%-d %b").to_string() } else { day.day().to_string() };
-                let number = if is_today { format!("{number}, today") } else { number };
+                let number = match () {
+                    () if is_today => "Today".into(),
+                    () if first => day.strftime("%-d %b").to_string(),
+                    () => day.day().to_string(),
+                };
                 let amount = due.map(|bytes| if bytes >= GB / 10 { size(bytes) } else { "Cleans".into() });
                 div()
                     .flex_1()
                     .min_w_0()
                     .h(px(104.))
-                    .p(px(9.))
+                    .p(px(8.))
                     .rounded(px(8.))
+                    .relative()
+                    // Every day has an edge, seen or not, so the words are in the same place in all.
+                    .border_1()
                     .flex()
                     .flex_col()
                     .justify_between()
-                    .text_size(px(14.))
-                    .map(|c| match (&amount, is_today) {
-                        (Some(_), _) => c.bg(t.main_button()).text_color(t.on_button).when(is_today, |c| c.border_2().border_color(t.ink)),
-                        (None, true) => c.border_2().border_color(t.ink),
-                        (None, false) => c.border_1().border_color(t.line),
+                    .text_size(px(SMALL))
+                    .map(|c| match &amount {
+                        Some(_) if is_off => c.border_color(t.mark(0)),
+                        Some(_) => c.border_color(gpui::transparent_black()).bg(t.main_button()).text_color(t.on_button),
+                        None => c.border_color(t.line),
                     })
+                    .when(is_today, |c| c.child(div().absolute().inset(px(-1.)).rounded(px(8.)).border_2().border_color(t.ink)))
                     .when(past, |c| c.text_color(t.ink2))
                     .child(div().font_weight(FontWeight::MEDIUM).child(SharedString::from(number)))
-                    .children(amount.map(|a| strong(a).text_size(px(16.))))
+                    .children(amount.map(|a| strong(a).text_size(px(LEAD)).truncate()))
             }))
         });
         let words = match (self.known.settings.clean, a_day) {
             (Every::Off, _) => "Choose how often on the left, and the days show up here.",
+            _ if is_off => "This is the plan. It starts once Byebytes runs in the background.",
             (_, 0) => "Amounts are what could go today. They get better once Byebytes has seen a few days.",
             _ => "Amounts are estimates, from how fast your files grew back over the last 90 days.",
         };
@@ -272,7 +306,7 @@ impl Shell {
             .child(heading("weeks", "The next five weeks"))
             .child(names)
             .child(div().id("calendar").role(Role::Image).aria_label("Calendar of the next cleanups").flex().flex_col().gap(px(6.)).children(rows))
-            .child(say("weeks-how", words).mt(px(4.)).text_size(px(14.)).text_color(t.ink2))
+            .child(say("weeks-how", words).mt(px(4.)).text_size(px(SMALL)).text_color(t.ink2))
     }
 }
 

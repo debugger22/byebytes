@@ -5,6 +5,7 @@ use crate::{
     parts::{Look, button, headline, link, say},
     shell::{Phase, Shell, on},
     stats::long_day,
+    theme::SMALL,
     words::size,
 };
 use bb_engine::bb_store::{Every, next_cleanup, now};
@@ -43,7 +44,7 @@ impl Shell {
                 .min_w_0()
                 .line_height(px(20.))
                 .child(strong(title))
-                .child(quiet(text, t).text_size(px(14.)))
+                .child(quiet(text, t).text_size(px(SMALL)))
         };
         let next = match next {
             Some(due) => row().child(two("next", "Next cleanup", when(due))).child(button("skip", "Skip this one", Look::Small, !self.is_busy(), t, {

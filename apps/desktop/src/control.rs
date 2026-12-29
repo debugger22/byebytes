@@ -1,11 +1,10 @@
 //! Anything that can be used with the keyboard. When it gets the keyboard and is out of sight, the
 //! page scrolls to it.
 
-use crate::parts::ring;
 use gpui::{
-    A11ySubtreeBuilder, AnyElement, App, Bounds, Div, Element, ElementId, FocusHandle, Global, GlobalElementId, InspectorElementId, InteractiveElement,
-    Interactivity, LayoutId, ParentElement, Pixels, Role, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled,
-    WeakFocusHandle, Window, accesskit, div, point, px,
+    A11ySubtreeBuilder, AnyElement, App, BorderStyle, Bounds, Div, Element, ElementId, FocusHandle, Global, GlobalElementId, Hsla, InspectorElementId,
+    InteractiveElement, Interactivity, LayoutId, ParentElement, Pixels, Role, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement,
+    StyleRefinement, Styled, WeakFocusHandle, Window, accesskit, div, point, px, quad, transparent_black,
 };
 
 /// Room to leave around whatever was scrolled to.
@@ -24,13 +23,13 @@ impl Global for Follow {}
 
 pub struct Control {
     inside: Stateful<Div>,
+    ink: Hsla,
     stop: bool,
     handle: Option<FocusHandle>,
 }
 
 pub fn control(id: impl Into<ElementId>, role: Role, label: impl Into<SharedString>, t: &crate::theme::Theme) -> Control {
-    let ink = t.ink;
-    Control { inside: div().id(id).role(role).aria_label(label).focus_visible(move |s| s.shadow(ring(ink))), stop: true, handle: None }
+    Control { inside: div().id(id).role(role).aria_label(label), ink: t.ink, stop: true, handle: None }
 }
 
 impl Control {
@@ -139,6 +138,14 @@ impl Element for Control {
         cx: &mut App,
     ) {
         self.inside.paint(id, inspector, bounds, layout, prepaint, window, cx);
+        // A ring around whatever the keyboard is on. It goes on top, because a shadow would also fill
+        // everything that can be seen through, and hide its words.
+        if self.handle.as_ref().is_some_and(|h| h.is_focused(window)) && window.last_input_was_keyboard() {
+            let corner = self.inside.style().corner_radii.top_left.map_or(px(0.), |r| r.to_pixels(window.rem_size()));
+            let around = bounds.dilate(px(3.));
+            let corner = (corner + px(3.)).min(around.size.height / 2.);
+            window.paint_quad(quad(around, corner, transparent_black(), px(2.), self.ink, BorderStyle::default()));
+        }
     }
 }
 

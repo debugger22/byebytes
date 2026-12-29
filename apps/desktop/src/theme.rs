@@ -7,6 +7,17 @@ use std::borrow::Cow;
 pub const UI: &str = "Funnel Sans";
 pub const MONO: &str = "Geist Mono";
 
+/// Every size of type there is. A page has one title, a few headings, and the rest is text.
+pub const HUGE: f32 = 66.;
+pub const TITLE: f32 = 48.;
+pub const HEADING: f32 = 24.;
+/// The sentence below a title, and the one big button.
+pub const LEAD: f32 = 16.;
+pub const TEXT: f32 = 15.;
+pub const SMALL: f32 = 14.;
+/// The code font looks larger than the other one, so it is set a little smaller.
+pub const CODE: f32 = 13.5;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Theme {
     pub dark: bool,

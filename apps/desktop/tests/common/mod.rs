@@ -85,6 +85,13 @@ pub fn report(home: &Path, rules: &RuleSet) -> Report {
         let r = rules.rules().iter().find(|r| r.id == *rule).unwrap();
         let path = below(home, path);
         fs::create_dir_all(&path).unwrap();
+        // Everything someone works on is a repo.
+        if let Some(repo) = path
+            .ancestors()
+            .find(|a| a.parent().is_some_and(|p| ["code", "archive", "work"].iter().any(|n| p == below(home, n) || p == below(home, "code").join(n))))
+        {
+            fs::create_dir_all(repo.join(".git")).unwrap();
+        }
         let facts: &[&str] = match *rule {
             "rust-target" => &["Cargo.toml sits beside it", "Git ignores it", "Cargo marked it as a cache", "No program has it open"],
             _ => &["The tool that makes it says so", "No program has it open"],

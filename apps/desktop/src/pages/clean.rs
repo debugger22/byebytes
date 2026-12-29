@@ -1,12 +1,13 @@
 //! Clean up: how much can go, what it is, and where it sits on the disk.
 
-use super::{line, page, quiet, strong};
+use super::{line, page, quiet, small_heading};
 use crate::{
     control::{Control, control},
     map::group_number,
     model::{Fate, From, Kind, Row},
-    parts::{Look, Tick, button, check, headline, link, mono, say, swatch},
-    shell::{Phase, Shell, Topic, Waking, on},
+    parts::{Look, Tick, button, check, heading, headline, link, mono, path, say, say_code, swatch},
+    shell::{Done, Phase, Shell, Topic, Waking, on},
+    theme::{HEADING, HUGE, LEAD, SMALL},
     words::{ago, exact, many, size},
 };
 use bb_engine::bb_store::{Keep, Until, now};
@@ -16,12 +17,13 @@ use gpui::{AnyElement, Context, FontWeight, IntoElement, MouseMoveEvent, Role, S
 const GROUPS: [&str; 3] = ["Rebuilds itself", "Downloads again", "Look first"];
 
 /// What to expect, in one sentence, for the kinds most people have. The rest say what brings them back.
+/// What stands between backticks is code.
 pub fn how(kind: &Kind) -> String {
     let known = match kind.rules.first().map(String::as_str).unwrap_or_default() {
-        "rust-target" | "rust-shared-target" => "Comes back the next time you run cargo build. Expect the first build to be slow.",
+        "rust-target" | "rust-shared-target" => "Comes back the next time you run `cargo build`. That first build is slow.",
         "node-modules" => "Installing brings them back from the lockfile.",
         "worktree" => "Nothing in them is missing from Git. They are held for 7 days first, so you can put them back.",
-        "simulator-devices" => "Remove these in Xcode, or with: xcrun simctl delete unavailable",
+        "simulator-devices" => "Remove these in Xcode, or with `xcrun simctl delete unavailable`.",
         "android-emulators" => "Remove these in Android Studio, in the Device Manager.",
         _ => "",
     };
@@ -37,6 +39,23 @@ pub fn how(kind: &Kind) -> String {
     }
 }
 
+/// A Mac keeps deleted files in its own snapshots for a while, and the free space does not go up until
+/// they are gone. Without a word about that, it looks as if nothing was cleaned.
+fn is_late(done: &Done, free: u64) -> bool {
+    const ENOUGH: u64 = 2_000_000_000;
+    cfg!(target_os = "macos") && done.removed >= ENOUGH && free < done.free_before.saturating_add(done.removed / 2)
+}
+
+/// How many folders fit below the map, so a large window is not half empty.
+fn fit(window: &Window) -> usize {
+    let (wide, high) = (f32::from(window.viewport_size().width), f32::from(window.viewport_size().height));
+    // The map is twice as wide as it is high.
+    let map = ((wide - 56.).min(1400.) - 380.) / 2.;
+    // Everything else on the right: the header, the edges, the legend, the heading and the link.
+    let left = high - map - 54. - 60. - 172.;
+    ((left / 42.) as usize).clamp(3, 9)
+}
+
 impl Shell {
     fn words(&self) -> (Vec<String>, String) {
         let (free, going) = (self.disk.0, &self.model.sum);
@@ -45,22 +64,26 @@ impl Shell {
             Phase::Ready if !self.loaded => (vec![space, "free.".into()], String::new()),
             Phase::Ready if self.scanned.is_none() && self.looking.is_some() => {
                 let folders = self.looking.map_or(0, |l| l.0);
-                (vec!["Looking".into(), "around.".into()], format!("{} so far. You have {space} free.", many(folders, "folder")))
+                (vec!["Looking".into(), "around.".into()], format!("{} so far. {space} free now.", many(folders, "folder")))
             }
-            Phase::Ready if self.model.rows.is_empty() => (vec!["All".into(), "clean.".into()], format!("You have {space} free, and nothing to remove.")),
-            Phase::Ready if going.going == 0 => (vec!["0 GB".into(), "can go.".into()], format!("You have {space} free. Tick something below to get more.")),
+            Phase::Ready if self.model.rows.is_empty() => (vec!["All".into(), "clean.".into()], format!("{space} free, and nothing to remove.")),
+            Phase::Ready if going.going == 0 => (vec!["0 GB".into(), "can go.".into()], format!("{space} free now. Tick something below to get more.")),
             Phase::Ready => {
                 let soon = size(free + going.going - going.held_first);
                 let later = if going.held_first > 0 { format!(" {} more follows after 7 days on hold.", size(going.held_first)) } else { String::new() };
-                (vec![size(going.going), "can go.".into()], format!("You have {space} free. After this you will have {soon}.{later}"))
+                // A few megabytes do not change what a large disk says.
+                let then = if soon == space { String::new() } else { format!(", {soon} after") };
+                (vec![size(going.going), "can go.".into()], format!("{space} free now{then}.{later}"))
             }
-            Phase::Cleaning(done) => {
-                (vec![space, "free.".into()], format!("{} removed so far. Only files that can be made again.", size(done.removed + done.held)))
-            }
+            Phase::Cleaning(done) => (vec![space, "free.".into()], format!("{} removed so far.", size(done.removed + done.held))),
             Phase::Done(done) => {
                 let held = if done.held > 0 { format!(" {} is on hold for 7 days.", size(done.held)) } else { String::new() };
                 let left = if done.left.is_empty() { String::new() } else { format!(" {} stayed where they were.", many(done.left.len() as u64, "place")) };
-                (vec![space, "free.".into()], format!("{} removed.{held}{left} Everything you wrote is still here.", size(done.removed)))
+                let late = if is_late(done, free) { " macOS may hold on to some of it in a snapshot, for up to a day." } else { "" };
+                // What a person did comes first. With everything on hold, nothing is gone yet.
+                let title =
+                    if done.removed == 0 && done.held > 0 { vec![size(done.held), "on hold.".into()] } else { vec![size(done.removed), "removed.".into()] };
+                (title, format!("{space} free now.{held}{left}{late} Everything you wrote is still here."))
             }
         }
     }
@@ -68,6 +91,11 @@ impl Shell {
     pub fn clean_button(&self, cx: &Context<Self>) -> Control {
         let t = &self.theme;
         match self.phase {
+            // Nothing to clean, so the only thing left to do is to look.
+            Phase::Ready if self.model.rows.is_empty() => {
+                let label = if self.looking.is_some() || !self.loaded { "Looking" } else { "Look again" };
+                button("clean", label, Look::Main, label != "Looking", t, on(cx, |this, _, cx| this.look(cx)))
+            }
             Phase::Ready => {
                 let going = self.model.sum.going;
                 let label = if going == 0 { "Nothing is ticked".into() } else { format!("Clean {}", size(going)) };
@@ -78,7 +106,7 @@ impl Shell {
         }
     }
 
-    pub fn clean_page(&self, _: &Window, cx: &Context<Self>) -> impl IntoElement {
+    pub fn clean_page(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let (big, small) = self.words();
         let t = &self.theme;
         let left = div()
@@ -87,28 +115,21 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(18.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .child(headline("big", &big, 66., t))
-                    .child(say("small", small).text_size(px(16.)).line_height(px(23.)).text_color(t.ink2)),
-            )
-            .child(
-                div().flex().flex_col().gap(px(8.)).child(self.clean_button(cx).w_full().h(px(52.))).child(
-                    button("inside", "Look inside before you clean", Look::Plain, !self.model.rows.is_empty(), t, {
+            .child(div().flex().flex_col().gap(px(10.)).child(headline("big", &big, HUGE, t)).child(say("small", small).text_size(px(LEAD)).text_color(t.ink2)))
+            .child(div().flex().flex_col().gap(px(8.)).child(self.clean_button(cx).w_full().h(px(52.))).when(!self.model.rows.is_empty(), |d| {
+                d.child(
+                    button("inside", "Look inside before you clean", Look::Plain, true, t, {
                         on(cx, |this, window, cx| {
                             let kind = if let Topic::Kind(k) = this.topic { k } else { 0 };
                             this.look_inside(kind, None, window, cx);
                         })
                     })
                     .w_full(),
-                ),
-            )
+                )
+            }))
             .child(self.groups(cx));
         let right = div().flex_1().min_w_0().flex().flex_col().gap(px(16.)).child(self.disk_map(cx)).child(self.legend()).child(match self.topic {
-            Topic::Kind(kind) => self.details(kind, cx),
+            Topic::Kind(kind) => self.details(kind, fit(window), cx),
             Topic::Held => self.holds(cx),
             Topic::Asleep => self.sleepers(cx),
         });
@@ -205,7 +226,7 @@ impl Shell {
                         this.look_inside(i, None, window, cx);
                     }))
                     .child(div().flex_1().min_w_0().truncate().child(SharedString::from(kind.name.clone())))
-                    .child(quiet(note, t).text_size(px(14.)))
+                    .child(quiet(note, t).text_size(px(SMALL)))
                     .child(quiet(right, t)),
             )
     }
@@ -277,7 +298,7 @@ impl Shell {
             .flex_wrap()
             .gap_x(px(20.))
             .gap_y(px(6.))
-            .text_size(px(14.))
+            .text_size(px(SMALL))
             .text_color(t.ink2)
             .child(div().flex_1().child(SharedString::from(format!("One block is {}", size(self.unit)))))
             .child(one("Kept by you", div().bg(t.stay).border_2().border_color(t.kept)))
@@ -285,13 +306,17 @@ impl Shell {
             .child(one("Free", div().border_1().border_color(t.free)))
     }
 
-    /// The largest folders of one kind.
-    fn details(&self, i: usize, cx: &Context<Self>) -> AnyElement {
+    /// The largest folders of one kind, as many as there is room for.
+    fn details(&self, i: usize, most: usize, cx: &Context<Self>) -> AnyElement {
         let t = &self.theme;
         let Some(kind) = self.model.kinds.get(i) else { return div().into_any_element() };
-        let rows: Vec<(usize, &Row)> = kind.rows.clone().take(3).filter_map(|r| self.model.rows.get(r).map(|row| (r, row))).collect();
-        let total = if kind.sum.going > 0 { kind.sum.going } else { kind.sum.left() };
-        let more = if kind.rows.len() > 3 { format!("See all {}", kind.rows.len()) } else { "See what is inside".into() };
+        let rows: Vec<(usize, &Row)> = kind.rows.clone().take(most).filter_map(|r| self.model.rows.get(r).map(|row| (r, row))).collect();
+        let total = match () {
+            () if kind.sum.gone > 0 && kind.sum.left() == 0 => "Removed".into(),
+            () if kind.sum.going > 0 => size(kind.sum.going),
+            () => size(kind.sum.left()),
+        };
+        let more = if kind.rows.len() > most { format!("See all {}", kind.rows.len()) } else { "See what is inside".into() };
         div()
             .mt(px(8.))
             .flex()
@@ -307,17 +332,17 @@ impl Shell {
                             .id("topic")
                             .role(Role::Heading)
                             .aria_level(2)
-                            .aria_label(SharedString::from(format!("{}, {}", kind.name, size(total))))
+                            .aria_label(SharedString::from(format!("{}, {total}", kind.name)))
                             .flex()
                             .justify_between()
                             .gap(px(16.))
-                            .text_size(px(25.))
+                            .text_size(px(HEADING))
                             .line_height(px(30.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(SharedString::from(kind.name.clone()))
-                            .child(size(total)),
+                            .child(total),
                     )
-                    .child(say("topic-how", how(kind)).text_size(px(16.)).text_color(t.ink2)),
+                    .child(say_code("topic-how", &how(kind), t.ink2).text_size(px(LEAD))),
             )
             .child(div().children(rows.into_iter().map(|(r, row)| self.detail_row(r, row, cx))))
             .child(div().flex().child(link("more", more, t, on(cx, move |this, window, cx| this.look_inside(i, None, window, cx)))))
@@ -332,7 +357,7 @@ impl Shell {
             Fate::Held => "On hold".into(),
             Fate::Free => ago(row.changed, now()),
         };
-        let path = row.path.clone();
+        let folder = row.path.clone();
         line(t)
             .id(("detail", r))
             .role(Role::ListItem)
@@ -340,11 +365,11 @@ impl Shell {
             .gap(px(18.))
             .min_h(px(42.))
             .when(row.fate != Fate::Free, |d| d.opacity(0.72))
-            .child(mono(row.shown.clone()).flex_1().min_w_0().truncate())
+            .child(path(row.shown.clone()).flex_1())
             .child(quiet(state, t).flex_none().w(px(110.)))
             .child(div().flex_none().w(px(70.)).text_right().child(exact(row.frees)))
             .child(div().flex_none().w(px(62.)).flex().justify_end().when(row.fate == Fate::Free && !self.is_busy(), |d| {
-                d.child(button(("keep", r), "Keep", Look::Small, true, t, on(cx, move |this, _, cx| this.keep(Keep::Path(path.clone()), Until::Forever, cx))))
+                d.child(button(("keep", r), "Keep", Look::Small, true, t, on(cx, move |this, _, cx| this.keep(Keep::Path(folder.clone()), Until::Forever, cx))))
             }))
     }
 
@@ -358,8 +383,8 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(10.))
-            .child(div().flex().justify_between().child(crate::parts::heading("holds", "On hold")).child(crate::parts::heading("holds-size", size(total))))
-            .child(say("holds-how", words).text_size(px(16.)).text_color(t.ink2))
+            .child(div().flex().justify_between().child(heading("holds", "On hold")).child(heading("holds-size", size(total))))
+            .child(say("holds-how", words).text_size(px(LEAD)).text_color(t.ink2))
             .child(div().children(self.known.held.iter().enumerate().map(|(i, held)| {
                 let days = held.what.hold_until.map_or(0, |u| u.saturating_sub(now()).div_ceil(86_400));
                 let id = held.id;
@@ -367,7 +392,7 @@ impl Shell {
                     .id(("hold", i))
                     .gap(px(14.))
                     .min_h(px(46.))
-                    .child(mono(crate::words::short(&held.what.path, &self.env.home)).flex_1().min_w_0().truncate())
+                    .child(path(crate::words::short(&held.what.path, &self.env.home)).flex_1())
                     .child(quiet(if days == 0 { "Goes today".into() } else { format!("{} left", many(days, "day")) }, t).flex_none())
                     .child(div().flex_none().w(px(70.)).text_right().child(exact(held.what.frees)))
                     .child(button(("back", i), "Put back", Look::Small, true, t, on(cx, move |this, _, cx| this.end_hold(id, true, cx))))
@@ -380,14 +405,14 @@ impl Shell {
     fn sleepers(&self, cx: &Context<Self>) -> AnyElement {
         let t = &self.theme;
         let total: u64 = self.known.asleep.iter().map(|a| a.freed).sum();
-        let words = "Only their source is left. Wake one, and its own package manager downloads what it needs. Your next build makes the rest.";
+        let words = "Only their source is left. Waking one runs its own package manager, and your next build does the rest.";
         div()
             .mt(px(8.))
             .flex()
             .flex_col()
             .gap(px(10.))
-            .child(div().flex().justify_between().child(crate::parts::heading("sleepers", "Asleep")).child(crate::parts::heading("sleepers-size", size(total))))
-            .child(say("sleepers-how", words).text_size(px(16.)).text_color(t.ink2))
+            .child(div().flex().justify_between().child(heading("sleepers", "Asleep")).child(heading("sleepers-size", size(total))))
+            .child(say("sleepers-how", words).text_size(px(LEAD)).text_color(t.ink2))
             .child(div().children(self.known.asleep.iter().enumerate().map(|(i, one)| {
                 let project = one.project.clone();
                 let name = crate::words::short(&project, &self.env.home);
@@ -399,7 +424,7 @@ impl Shell {
                             .id(("sleeper", i))
                             .gap(px(14.))
                             .min_h(px(46.))
-                            .child(mono(name.clone()).flex_1().min_w_0().truncate())
+                            .child(path(name.clone()).flex_1())
                             .child(quiet(since, t).flex_none())
                             .child(div().flex_none().w(px(70.)).text_right().child(exact(one.freed)))
                             .child(
@@ -424,7 +449,7 @@ impl Shell {
         };
         let (project, commands) = (waking.project.clone(), needs.commands.clone());
         frame
-            .child(strong("Run these to wake it?"))
+            .child(small_heading("Run these to wake it?"))
             .children(needs.steps.iter().enumerate().map(|(i, (command, folder))| {
                 let place = crate::words::short(folder, &self.env.home);
                 div()
@@ -474,5 +499,19 @@ impl Shell {
             }),
         }
         .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn space_that_comes_back_late_is_explained() {
+        const GB: u64 = 1_000_000_000;
+        let done = |removed: u64| Done { removed: removed * GB, free_before: 20 * GB, ..Done::default() };
+        assert!(!is_late(&done(50), 69 * GB), "nearly all of it is back");
+        assert!(!is_late(&done(1), 20 * GB), "too little to notice");
+        assert_eq!(is_late(&done(50), 22 * GB), cfg!(target_os = "macos"));
     }
 }

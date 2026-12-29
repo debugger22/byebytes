@@ -1,6 +1,6 @@
 //! One line of text to type in. Based on the `input` example of GPUI (Apache License 2.0).
 
-use crate::{control::Follow, parts::ring, theme::Theme};
+use crate::{control::Follow, theme::Theme};
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
     Focusable, GlobalElementId, InspectorElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
@@ -353,9 +353,13 @@ impl Element for Line {
         };
         let line = window.text_system().shape_line(text, style.font_size.to_pixels(window.rem_size()), &runs, None);
         let along = if input.text.is_empty() { px(0.) } else { line.x_for_index(input.cursor()) };
-        let area = Bounds::new(point(bounds.left() - (along + px(2.) - bounds.size.width).max(px(0.)), bounds.top()), bounds.size);
+        // Long text follows the cursor. When nobody types, its beginning says the most.
+        let hidden = if input.focus.is_focused(window) { (along + px(2.) - bounds.size.width).max(px(0.)) } else { px(0.) };
+        let area = Bounds::new(point(bounds.left() - hidden, bounds.top()), bounds.size);
         let x = |at| area.left() + if input.text.is_empty() { px(0.) } else { line.x_for_index(at) };
-        let cursor = fill(Bounds::new(point(x(input.cursor()), bounds.top()), size(px(2.), bounds.size.height)), input.theme.marks[0]);
+        // In front of the hint, not on its first letter.
+        let back = if input.text.is_empty() { px(4.) } else { px(1.) };
+        let cursor = fill(Bounds::new(point(x(input.cursor()) - back, bounds.top()), size(px(2.), bounds.size.height)), input.theme.marks[0]);
         let selection = (!input.selected.is_empty()).then(|| {
             let area = Bounds::from_corners(point(x(input.selected.start), bounds.top()), point(x(input.selected.end), bounds.bottom()));
             fill(area, input.theme.marks[0].opacity(0.35))
@@ -437,9 +441,9 @@ impl Render for Input {
             .border_1()
             .border_color(t.free)
             .bg(t.raise)
-            .text_size(px(if self.mono { 13.5 } else { 15. }))
+            .text_size(px(if self.mono { crate::theme::CODE } else { crate::theme::TEXT }))
             .when(self.mono, |d| d.font_family(crate::theme::MONO))
-            .focus(move |s| s.shadow(ring(t.ink)))
+            .focus(move |s| s.border_color(t.ink))
             .child(Line(cx.entity()))
     }
 }

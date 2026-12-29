@@ -4,7 +4,7 @@ use crate::{
     control::{Follow, control},
     input::{Input, Typed},
     map::{BLOCKS, LEAVE, Map, Place},
-    model::{Cell, Fate, From, Model, Row, Wishes, cells},
+    model::{Bundle, Cell, Fate, From, Model, Row, Wishes, cells},
     parts::Click,
     stats::Stats,
     theme::{self, Theme},
@@ -17,7 +17,7 @@ use bb_engine::{
 use bb_rules::{Group, RuleSet};
 use bb_scan::{Part, Report};
 use gpui::{
-    App, AppContext, ClickEvent, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyBinding, Role, SharedString, Subscription, Toggled,
+    App, AppContext, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyBinding, Role, SharedString, Subscription, Toggled,
     UniformListScrollHandle, Window, WindowAppearance, WindowControlArea, actions, canvas, div, point, prelude::*, px, size,
 };
 use std::{
@@ -28,7 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-actions!(byebytes, [NextStop, LastStop, Back, Find, LookAgain, CloseWindow, Quit, Page1, Page2, Page3, Page4, Page5, Page6]);
+actions!(byebytes, [NextStop, LastStop, Back, Find, GoTo, LookAgain, CloseWindow, Quit, Page1, Page2, Page3, Page4, Page5, Page6]);
 
 /// A scan older than this is done again when the window opens.
 const STALE: u64 = 10 * 60;
@@ -41,6 +41,7 @@ pub fn keys() -> Vec<KeyBinding> {
         KeyBinding::new("shift-tab", LastStop, None),
         KeyBinding::new("escape", Back, None),
         KeyBinding::new(main_key!("f"), Find, None),
+        KeyBinding::new(main_key!("k"), GoTo, None),
         KeyBinding::new(main_key!("r"), LookAgain, None),
         KeyBinding::new(main_key!("w"), CloseWindow, None),
         KeyBinding::new(main_key!("q"), Quit, None),
@@ -124,6 +125,8 @@ pub struct Done {
     pub removed: u64,
     pub held: u64,
     pub left: Vec<(PathBuf, String)>,
+    /// What was free before it started.
+    pub free_before: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -194,6 +197,7 @@ pub struct Waking {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Entry {
     Kind(usize),
+    Project(usize),
     Row(usize),
 }
 
@@ -206,8 +210,11 @@ pub enum Scope {
 
 /// The long list on "Look inside".
 pub struct List {
+    /// The groups that are open: names of kinds, and folders of projects.
     pub open: HashSet<String>,
     pub by_age: bool,
+    pub by_project: bool,
+    pub bundles: Rc<Vec<Bundle>>,
     pub entries: Rc<Vec<Entry>>,
     pub at: usize,
     pub scroll: UniformListScrollHandle,
@@ -251,11 +258,21 @@ pub struct Shell {
     pub find: Entity<Input>,
     pub add: Entity<Input>,
     pub question: Entity<Input>,
+    /// What someone types to go somewhere.
+    pub command: Entity<Input>,
+    /// The line of that menu that Enter would use, while it is open.
+    pub palette: Option<usize>,
+    /// Where the keyboard was before the menu opened.
+    pub before: Option<FocusHandle>,
+    /// What was put on the clipboard a moment ago.
+    pub copied: Option<SharedString>,
     pub answer: Option<Result<Table, String>>,
     /// Worktrees that a person unticked on their page.
     pub trees_off: HashSet<PathBuf>,
     pub stats: Option<Rc<Stats>>,
     pub month: Option<usize>,
+    /// Which of the times in `stats::BACK` to compare with.
+    pub back: usize,
     pub day: Option<usize>,
     pub agent: Option<bool>,
     pub shine: bool,
@@ -279,6 +296,7 @@ impl Shell {
         let add = cx.new(|cx| Input::new("Folder or pattern to keep", "~/code/my-project/**", true, theme, cx));
         let question = cx.new(|cx| Input::new("Question in SQL", "SELECT …", true, theme, cx));
         question.update(cx, |q, cx| q.set(crate::stats::QUESTION, cx));
+        let command = cx.new(|cx| Input::new("Go to", "A page, a project, a tool", false, theme, cx));
         let watch = vec![
             // A button can be gone after it was used. Without this, the keys would go nowhere.
             cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)),
@@ -294,6 +312,17 @@ impl Shell {
                     this.keep_text(&text, cx);
                 }
                 cx.notify();
+            }),
+            cx.subscribe_in(&command, window, |this, _, typed, window, cx| match typed {
+                Typed::Changed => {
+                    this.palette = this.palette.map(|_| 0);
+                    cx.notify();
+                }
+                Typed::Entered => {
+                    if let Some(at) = this.palette {
+                        this.run_command(at, window, cx);
+                    }
+                }
             }),
             cx.subscribe(&question, |this, _, typed, cx| {
                 if matches!(typed, Typed::Entered) {
@@ -331,6 +360,8 @@ impl Shell {
             list: List {
                 open: HashSet::new(),
                 by_age: false,
+                by_project: false,
+                bundles: Rc::default(),
                 entries: Rc::default(),
                 at: 0,
                 scroll: UniformListScrollHandle::new(),
@@ -342,10 +373,15 @@ impl Shell {
             find,
             add,
             question,
+            command,
+            palette: None,
+            before: None,
+            copied: None,
             answer: None,
             trees_off: HashSet::new(),
             stats: None,
             month: None,
+            back: 1,
             day: None,
             agent: None,
             shine,
@@ -403,7 +439,7 @@ impl Shell {
 
     pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
         self.theme = theme;
-        for input in [&self.find, &self.add, &self.question] {
+        for input in [&self.find, &self.add, &self.question, &self.command] {
             input.update(cx, |input, cx| {
                 input.theme = theme;
                 cx.notify();
@@ -474,6 +510,7 @@ impl Shell {
         if !is_there {
             self.topic = Topic::Kind(0);
         }
+        self.list.bundles = Rc::new(self.model.bundles());
         self.lay_out();
         self.list_again(cx);
     }
@@ -590,7 +627,7 @@ impl Shell {
         match started {
             Ok(job) => {
                 self.job = Some(job);
-                self.phase = Phase::Cleaning(Done::default());
+                self.phase = Phase::Cleaning(Done { free_before: self.disk.0, ..Done::default() });
                 self.problem = None;
                 self.page = Page::Clean;
                 self.inside = false;
@@ -767,7 +804,7 @@ impl Shell {
                 if let Phase::Cleaning(done) = std::mem::take(&mut self.phase) {
                     self.phase = Phase::Done(done);
                     self.disk = bb_platform::free_space(&self.env.home).unwrap_or(self.disk);
-                    self.stats = None;
+                    (self.stats, self.answer) = (None, None);
                     self.wishes_changed(true, cx);
                 }
                 if let Err(e) = result {
@@ -852,13 +889,18 @@ impl Shell {
     pub fn list_again(&mut self, cx: &mut Context<Self>) {
         let found = self.model.search(self.find.read(cx).text());
         let mut entries = vec![];
-        for (i, kind) in self.model.kinds.iter().enumerate() {
-            let mut rows: Vec<usize> = kind.rows.clone().filter(|r| found.as_ref().is_none_or(|f| f.contains(r))).collect();
+        let groups: Vec<(Entry, Vec<usize>)> = if self.list.by_project {
+            self.list.bundles.iter().enumerate().map(|(i, b)| (Entry::Project(i), b.rows.clone())).collect()
+        } else {
+            self.model.kinds.iter().enumerate().map(|(i, k)| (Entry::Kind(i), k.rows.clone().collect())).collect()
+        };
+        for (group, mut rows) in groups {
+            rows.retain(|r| found.as_ref().is_none_or(|f| f.contains(r)));
             if rows.is_empty() {
                 continue;
             }
-            entries.push(Entry::Kind(i));
-            if found.is_some() || self.list.open.contains(&kind.name) {
+            entries.push(group);
+            if found.is_some() || self.is_open(group) {
                 if self.list.by_age {
                     rows.sort_by_key(|r| self.model.rows.get(*r).and_then(|r| r.changed));
                 }
@@ -867,11 +909,27 @@ impl Shell {
         }
         self.list.entries = Rc::new(entries);
         self.list.at = self.list.at.min(self.list.entries.len().saturating_sub(1));
+        if self.inside {
+            self.measure(cx);
+        }
         cx.notify();
     }
 
-    pub fn open_kind(&mut self, kind: usize, open: bool, cx: &mut Context<Self>) {
-        let Some(name) = self.model.kinds.get(kind).map(|k| k.name.clone()) else { return };
+    /// What a group is remembered by, so it stays open after a new scan.
+    fn key_of(&self, group: Entry) -> Option<String> {
+        match group {
+            Entry::Kind(kind) => self.model.kinds.get(kind).map(|k| k.name.clone()),
+            Entry::Project(at) => self.list.bundles.get(at).map(|b| b.project.as_ref().map_or("shared".into(), |p| p.display().to_string())),
+            Entry::Row(_) => None,
+        }
+    }
+
+    pub fn is_open(&self, group: Entry) -> bool {
+        self.key_of(group).is_some_and(|key| self.list.open.contains(&key))
+    }
+
+    pub fn open_group(&mut self, group: Entry, open: bool, cx: &mut Context<Self>) {
+        let Some(name) = self.key_of(group) else { return };
         if open {
             self.list.open.insert(name);
         } else {
@@ -882,14 +940,61 @@ impl Shell {
 
     /// Go to "Look inside", at a kind or one of its rows.
     pub fn look_inside(&mut self, kind: usize, row: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
-        self.inside = true;
+        self.inside_by(false, cx);
+        self.open_group(Entry::Kind(kind), true, cx);
+        self.open_at(Some(row.map_or(Entry::Kind(kind), Entry::Row)), window, cx);
+    }
+
+    /// Open the long list, sorted by kind or by project.
+    pub fn inside_by(&mut self, project: bool, cx: &mut Context<Self>) {
+        (self.page, self.inside, self.hover) = (Page::Clean, true, None);
         self.find.update(cx, |input, cx| input.set("", cx));
-        self.open_kind(kind, true, cx);
-        let first = self.model.kinds.get(kind).map(|k| k.rows.start);
-        let want = row.or(first).map(Entry::Row);
-        let at = self.list.entries.iter().position(|e| Some(*e) == want).unwrap_or(0);
+        self.group_by(project, cx);
+    }
+
+    pub fn group_by(&mut self, project: bool, cx: &mut Context<Self>) {
+        // Stay at the same folder.
+        let row = self.list.entries.get(self.list.at).copied().filter(|e| matches!(e, Entry::Row(_)));
+        self.list.by_project = project;
+        self.list_again(cx);
+        let at = self.list.entries.iter().position(|e| Some(*e) == row).unwrap_or(0);
         self.go_to(at, cx);
+    }
+
+    /// Go to one line of the long list, and open it if it is a group.
+    pub fn open_at(&mut self, entry: Option<Entry>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(group) = entry.filter(|e| !matches!(e, Entry::Row(_))) {
+            self.open_group(group, true, cx);
+        }
+        let at = self.list.entries.iter().position(|e| Some(*e) == entry).unwrap_or(0);
+        self.go_to(at, cx);
+        // Its folders are worth more than the ones above it.
+        self.list.scroll.scroll_to_item(self.list.at, gpui::ScrollStrategy::Top);
         window.focus(&self.list.focus, cx);
+    }
+
+    pub fn find_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        (self.page, self.inside, self.hover) = (Page::Clean, true, None);
+        window.focus(&gpui::Focusable::focus_handle(&self.find, cx), cx);
+        self.go_to(self.list.at, cx);
+    }
+
+    /// Put text on the clipboard, and say so for a moment.
+    pub fn copy(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let text = text.into();
+        cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+        self.copied = Some(text.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(1600)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.copied.as_ref() == Some(&text) {
+                    this.copied = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn go_to(&mut self, at: usize, cx: &mut Context<Self>) {
@@ -902,10 +1007,7 @@ impl Shell {
     }
 
     pub fn row_in_view(&self) -> Option<usize> {
-        match self.list.entries.get(self.list.at)? {
-            Entry::Row(row) => Some(*row),
-            Entry::Kind(kind) => self.model.kinds.get(*kind).map(|k| k.rows.start),
-        }
+        if let Entry::Row(row) = self.list.entries.get(self.list.at)? { Some(*row) } else { None }
     }
 
     /// Find out what the folder in view is made of.
@@ -915,10 +1017,15 @@ impl Shell {
             return;
         }
         self.list.parts = Some((path.clone(), None));
-        let folder = path.clone();
-        let work = cx.background_executor().spawn(async move { bb_scan::parts(&folder) });
         cx.spawn(async move |this, cx| {
-            let parts = work.await;
+            // Whoever holds an arrow key passes many folders. Only the one they stop at is worth a look.
+            cx.background_executor().timer(Duration::from_millis(90)).await;
+            let is_wanted = this.read_with(cx, |this, _| this.list.parts.as_ref().is_some_and(|(p, _)| *p == path));
+            if !matches!(is_wanted, Ok(true)) {
+                return;
+            }
+            let folder = path.clone();
+            let parts = cx.background_executor().spawn(async move { bb_scan::parts(&folder) }).await;
             let _ = this.update(cx, |this, cx| {
                 if let Some((now, slot)) = &mut this.list.parts
                     && *now == path
@@ -941,19 +1048,16 @@ impl Shell {
             ("pageup", _) => self.go_to(at.saturating_sub(15), cx),
             ("home", _) => self.go_to(0, cx),
             ("end", _) => self.go_to(usize::MAX, cx),
-            ("right", Some(Entry::Kind(kind))) => self.open_kind(kind, true, cx),
-            ("left", Some(Entry::Kind(kind))) => self.open_kind(kind, false, cx),
-            ("left", Some(Entry::Row(row))) => {
-                let kind = self.model.rows.get(row).map(|r| Entry::Kind(r.kind));
-                let at = self.list.entries.iter().position(|e| Some(*e) == kind).unwrap_or(0);
-                self.go_to(at, cx);
+            ("left", Some(Entry::Row(_))) => {
+                let above = self.list.entries.get(..at).unwrap_or_default();
+                let group = above.iter().rposition(|e| !matches!(e, Entry::Row(_))).unwrap_or(0);
+                self.go_to(group, cx);
             }
             ("space", Some(Entry::Kind(kind))) => self.flip_kind(kind, cx),
+            ("space", Some(Entry::Project(project))) => self.flip_project(project, cx),
             ("space", Some(Entry::Row(row))) => self.flip_row(row, cx),
-            ("enter", Some(Entry::Kind(kind))) => {
-                let open = self.model.kinds.get(kind).is_some_and(|k| self.list.open.contains(&k.name));
-                self.open_kind(kind, !open, cx);
-            }
+            ("right" | "left", Some(group)) => self.open_group(group, key == "right", cx),
+            ("enter", Some(group @ (Entry::Kind(_) | Entry::Project(_)))) => self.open_group(group, !self.is_open(group), cx),
             _ => return false,
         }
         true
@@ -967,6 +1071,15 @@ impl Shell {
         }
     }
 
+    pub fn flip_project(&mut self, project: usize, cx: &mut Context<Self>) {
+        if !self.is_busy() {
+            let rows = self.list.bundles.get(project).map(|b| b.rows.clone()).unwrap_or_default();
+            self.model.flip_project(&rows);
+            self.lay_out();
+            cx.notify();
+        }
+    }
+
     pub fn flip_row(&mut self, row: usize, cx: &mut Context<Self>) {
         if !self.is_busy() {
             let on = self.model.rows.get(row).is_some_and(|r| r.ticked);
@@ -974,16 +1087,6 @@ impl Shell {
             self.lay_out();
             cx.notify();
         }
-    }
-
-    /// The project around a row: its Git repo, or the folder it sits in.
-    pub fn project_of(&self, row: usize) -> Option<PathBuf> {
-        let row = self.model.rows.get(row)?;
-        if let From::Tree(i) = row.from {
-            return self.model.report.worktrees.get(i).map(|w| w.repo.clone());
-        }
-        let mut around = row.path.ancestors().skip(1).take_while(|a| *a != self.env.home && a.parent().is_some());
-        around.find(|a| a.join(".git").exists()).map(Path::to_owned)
     }
 
     /// Write the paths of every file in a folder to a file of the person's choice.
@@ -1012,7 +1115,10 @@ impl Shell {
             let stats = work.await;
             let _ = this.update(cx, |this, cx| {
                 match stats {
-                    Ok(stats) => this.stats = Some(Rc::new(stats)),
+                    Ok(mut stats) => {
+                        stats.end_with(this.disk.0);
+                        this.stats = Some(Rc::new(stats));
+                    }
                     Err(e) => this.problem = Some(e),
                 }
                 cx.notify();
@@ -1050,6 +1156,7 @@ impl Shell {
 
     pub fn go(&mut self, page: Page, cx: &mut Context<Self>) {
         to_top(cx);
+        self.palette = None;
         self.page = page;
         self.inside = false;
         self.hover = None;
@@ -1062,11 +1169,14 @@ impl Shell {
         cx.notify();
     }
 
-    fn header(&self, cx: &Context<Self>) -> impl IntoElement {
+    fn header(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let t = &self.theme;
         let hover = t.hover;
         let own_bar = cfg!(target_os = "macos");
-        let total = crate::words::size(self.disk.1);
+        // A small window has room for what matters most.
+        let is_small = window.viewport_size().width < px(1100.);
+        let free = format!("{} free", crate::words::size(self.disk.0));
+        let disk = if is_small { free } else { format!("{free} of {}", crate::words::size(self.disk.1)) };
         div()
             .id("header")
             .flex()
@@ -1080,12 +1190,9 @@ impl Shell {
             .border_b_1()
             .border_color(t.line)
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(9.))
-                    .child(logo(*t))
-                    .child(div().id("name").role(Role::Label).aria_label("Byebytes").text_size(px(17.)).font_weight(FontWeight::BOLD).child("Byebytes")),
+                div().flex().items_center().gap(px(9.)).child(logo(*t)).child(
+                    div().id("name").role(Role::Label).aria_label("Byebytes").text_size(px(theme::LEAD)).font_weight(FontWeight::BOLD).child("Byebytes"),
+                ),
             )
             .child(div().id("pages").role(Role::TabList).aria_label("Pages").flex().gap(px(4.)).children(Page::ALL.iter().enumerate().map(
                 |(i, (page, name))| {
@@ -1097,24 +1204,37 @@ impl Shell {
                         .py(px(7.))
                         .rounded(px(8.))
                         .cursor_pointer()
-                        .map(
-                            |d| {
-                                if now {
-                                    d.bg(hover).font_weight(FontWeight::SEMIBOLD)
-                                } else {
-                                    d.text_color(t.ink2).hover(move |s| s.bg(hover).text_color(ink))
-                                }
-                            },
-                        )
+                        // The same weight for all of them, so nothing moves when another one is chosen.
+                        .font_weight(FontWeight::MEDIUM)
+                        .map(|d| if now { d.bg(hover) } else { d.text_color(t.ink2).hover(move |s| s.bg(hover).text_color(ink)) })
                         .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
                         .child(*name)
                 },
             )))
-            .child(div().flex_1().min_w_0().truncate().text_right().text_size(px(14.)).text_color(t.ink2).child(SharedString::from(match self.looking {
-                Some((0, _)) => "Looking".into(),
-                Some((folders, _)) => format!("Looking, {} so far", crate::words::many(folders, "folder")),
-                None => format!("System disk, {total}"),
-            })))
+            .child(div().flex_1().min_w_0().truncate().text_right().text_size(px(theme::SMALL)).text_color(t.ink2).child(SharedString::from(
+                match self.looking {
+                    Some((0, _)) => "Looking".into(),
+                    Some(_) if is_small => "Looking".into(),
+                    Some((folders, _)) => format!("Looking, {} so far", crate::words::many(folders, "folder")),
+                    None => disk,
+                },
+            )))
+            .child(
+                control("go-to", Role::Button, "Go to", t)
+                    .occlude()
+                    .flex_none()
+                    .px(px(8.))
+                    .py(px(2.))
+                    .rounded(px(7.))
+                    .border_1()
+                    .border_color(t.free)
+                    .text_size(px(theme::SMALL))
+                    .text_color(t.ink2)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .on_click(on(cx, |this, window, cx| this.open_palette(window, cx)))
+                    .child(SharedString::from(crate::pages::shortcut("K"))),
+            )
             .child(self.shade_picker(cx))
     }
 
@@ -1240,7 +1360,7 @@ impl Render for Shell {
             Page::Worktrees => self.worktrees_page(cx).into_any_element(),
             Page::Stats => self.stats_page(cx).into_any_element(),
             Page::Schedule => self.schedule_page(cx).into_any_element(),
-            Page::Rules => self.rules_page(cx).into_any_element(),
+            Page::Rules => self.rules_page(window, cx).into_any_element(),
         };
         let go = |page: Page| move |this: &mut Self, cx: &mut Context<Self>| this.go(page, cx);
         let (p1, p2, p3, p4, p5, p6) = (go(Page::Clean), go(Page::Keep), go(Page::Worktrees), go(Page::Stats), go(Page::Schedule), go(Page::Rules));
@@ -1249,9 +1369,18 @@ impl Render for Shell {
             .role(Role::Application)
             .aria_label("Byebytes")
             .track_focus(&self.focus)
-            .on_action(cx.listener(|_, _: &NextStop, window, cx| window.focus_next(cx)))
-            .on_action(cx.listener(|_, _: &LastStop, window, cx| window.focus_prev(cx)))
-            .on_action(cx.listener(|this, _: &Back, _, cx| {
+            // Tab stays inside the menu while it is open.
+            .on_action(cx.listener(|this, _: &NextStop, window, cx| if this.palette.is_some() { this.next_command(true, cx) } else { window.focus_next(cx) }))
+            .on_action(cx.listener(|this, _: &LastStop, window, cx| if this.palette.is_some() { this.next_command(false, cx) } else { window.focus_prev(cx) }))
+            .on_action(cx.listener(|this, _: &GoTo, window, cx| {
+                if !this.close_palette(window, cx) {
+                    this.open_palette(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Back, window, cx| {
+                if this.close_palette(window, cx) {
+                    return;
+                }
                 if this.is_panel && !this.is_busy() {
                     cx.quit();
                 }
@@ -1260,10 +1389,10 @@ impl Render for Shell {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &Find, window, cx| {
-                this.page = Page::Clean;
-                this.inside = true;
-                window.focus(&gpui::Focusable::focus_handle(&this.find, cx), cx);
-                cx.notify();
+                this.close_palette(window, cx);
+                if !this.is_panel {
+                    this.find_folder(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &LookAgain, _, cx| this.look(cx)))
             .on_action(|_: &CloseWindow, window: &mut Window, _: &mut App| window.remove_window())
@@ -1281,13 +1410,14 @@ impl Render for Shell {
             .text_color(t.ink)
             .font_family(theme::ui())
             .font_features(gpui::FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
-            .text_size(px(15.))
+            .text_size(px(theme::TEXT))
             .line_height(px(22.))
             .child(self.backdrop())
             .when(self.is_panel, |d| d.rounded(px(14.)).overflow_hidden().border_1().border_color(t.line))
-            .when(!self.is_panel, |d| d.child(self.header(cx)))
+            .when(!self.is_panel, |d| d.child(self.header(window, cx)))
             .children(self.problem.clone().map(|text| self.trouble(text, cx)))
             .child(div().relative().flex_1().min_h_0().w_full().child(page))
+            .children(self.palette.map(|at| self.palette_box(at, cx)))
     }
 }
 

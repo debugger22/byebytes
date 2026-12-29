@@ -2,17 +2,23 @@
 
 use super::{line, page, quiet, strong};
 use crate::{
+    control::control,
     model::group_names,
-    parts::{Look, button, heading, headline, link, mono, say},
+    parts::{Look, button, heading, headline, link, path, say, say_code, segments, swatch},
     shell::{Page, Shell, on},
-    stats::{DAY, DAYS, Month, Stats, long_day, short_day},
+    stats::{DAY, DAYS, Grew, Month, QUESTIONS, Stats, long_day, short_day},
+    theme::{HEADING, LEAD, SMALL, TITLE},
     words::{count, exact, many, short, size},
 };
 use bb_engine::bb_store::Every;
-use gpui::{AnyElement, Bounds, Context, FontWeight, IntoElement, MouseMoveEvent, Pixels, Role, SharedString, canvas, div, fill, point, prelude::*, px};
+use gpui::{
+    AnyElement, Bounds, ClickEvent, Context, FontWeight, IntoElement, MouseMoveEvent, Pixels, Role, SharedString, canvas, div, fill, point, prelude::*, px,
+};
 use std::{cell::Cell, rc::Rc};
 
 const CHART: f32 = 220.;
+/// The line of a heading with a switch beside it, and of the heading next to that.
+const HEAD: f32 = 34.;
 /// Room for the amounts beside the chart.
 const GUTTER: f32 = 62.;
 
@@ -23,17 +29,29 @@ fn scale(most: u64) -> (u64, u64) {
     (step * most.div_ceil(step).max(1), step)
 }
 
+/// How wide each column of an answer is, and whether it holds numbers. Long text shares what is left.
+fn widths(names: &[String], rows: &[Vec<String>]) -> Vec<(Option<f32>, bool)> {
+    /// One letter of the code font.
+    const LETTER: f32 = 8.2;
+    let one = |(i, name): (usize, &String)| {
+        let column: Vec<&str> = rows.iter().filter_map(|r| r.get(i)).map(String::as_str).collect();
+        let longest = column.iter().copied().chain([name.as_str()]).map(|c| c.chars().count()).max().unwrap_or(0);
+        let is_number = !column.is_empty() && column.iter().all(|c| c.is_empty() || c.parse::<f64>().is_ok());
+        ((longest <= 26).then_some(longest as f32 * LETTER + 2.), is_number)
+    };
+    names.iter().enumerate().map(one).collect()
+}
+
 impl Shell {
     pub fn stats_page(&self, cx: &Context<Self>) -> impl IntoElement {
         let t = &self.theme;
         let Some(stats) = self.stats.clone() else { return page("stats-page", cx).child(quiet("Reading the history", t)) };
         let free = self.disk.0;
         let (title, words) = match (stats.pace(), stats.full_in(free)) {
-            (Some(pace), Some(days)) if days < 366 => (
-                format!("Your disk is full in {}.", many(days, "day")),
-                format!("You lose about {} a day, so {} lasts until {}.", size(pace), size(free), long_day(stats.now + days * DAY)),
-            ),
-            (Some(_), _) => ("Room for over a year.".into(), format!("You have {} free, and hardly lose any.", size(free))),
+            (Some(pace), Some(days)) if days < 366 => {
+                (format!("Your disk will be full in {}.", many(days, "day")), format!("{} free now, and about {} less every day.", size(free), size(pace)))
+            }
+            (Some(_), _) => ("Room for over a year.".into(), format!("{} free now, and hardly less every day.", size(free))),
             _ if stats.totals.freed > 0 => (
                 format!("{} removed so far.", size(stats.totals.freed)),
                 "After a few days in the background, Byebytes can say when your disk will be full.".into(),
@@ -49,11 +67,11 @@ impl Shell {
                 .flex_col()
                 .gap(px(40.))
                 .child(
-                    div().flex().flex_col().gap(px(8.)).child(headline("title", &[title], 48., t)).child(
+                    div().flex().flex_col().gap(px(8.)).child(headline("title", &[title], TITLE, t)).child(
                         div()
                             .flex()
                             .gap(px(8.))
-                            .text_size(px(16.))
+                            .text_size(px(LEAD))
                             .child(say("sub", words).text_color(t.ink2))
                             .when(offer, |d| d.child(link("set-up", "Set up a weekly cleanup", t, on(cx, |this, _, cx| this.go(Page::Schedule, cx))))),
                     ),
@@ -64,7 +82,7 @@ impl Shell {
                         .flex()
                         .items_start()
                         .gap(px(56.))
-                        .child(div().flex_1().min_w_0().child(self.by_month(&stats, cx)))
+                        .child(div().flex_1().min_w_0().child(self.what_grew(&stats, cx)))
                         .child(div().flex_none().w(gpui::relative(0.41)).child(self.grows_back(&stats))),
                 )
                 .child(
@@ -72,9 +90,10 @@ impl Shell {
                         .flex()
                         .items_start()
                         .gap(px(56.))
-                        .child(div().flex_none().w(gpui::relative(0.41)).child(self.records(&stats)))
-                        .child(div().flex_1().min_w_0().child(self.ask_yourself(cx))),
-                ),
+                        .child(div().flex_1().min_w_0().child(self.by_month(&stats, cx)))
+                        .child(div().flex_none().w(gpui::relative(0.41)).child(self.records(&stats))),
+                )
+                .child(self.ask_yourself(cx)),
         )
     }
 
@@ -91,7 +110,11 @@ impl Shell {
         }
         let start = stats.samples.first().map_or(0, |s| s.0);
         let end = stats.now;
-        let took = end.saturating_sub(start).max(1);
+        let past = end.saturating_sub(start).max(1);
+        let free_now = stats.samples.last().map_or(0, |s| s.1);
+        // Where the line goes from here, if nothing is cleaned: up to a quarter of the past.
+        let full = stats.full_in(free_now).map(|days| days * DAY).filter(|until| *until <= past / 4);
+        let took = past + full.map_or(0, |until| until.max(past / 12));
         let most = stats.samples.iter().map(|s| s.1).max().unwrap_or(1);
         let (top, step) = scale(most);
         let x = move |time: u64, width: Pixels| width * (time.saturating_sub(start) as f32 / took as f32).min(1.0);
@@ -135,6 +158,14 @@ impl Shell {
                 for path in drawn.into_iter().filter_map(|p| p.build().ok()) {
                     window.paint_path(path, t.ink);
                 }
+                if let Some(until) = full {
+                    let mut ahead = gpui::PathBuilder::stroke(px(2.)).dash_array(&[px(5.), px(5.)]);
+                    ahead.move_to(area.origin + point(x(end, area.size.width), y(free_now)));
+                    ahead.line_to(area.origin + point(x(end + until, area.size.width), y(0)));
+                    if let Ok(path) = ahead.build() {
+                        window.paint_path(path, t.amber_text);
+                    }
+                }
                 for c in &data.cleanups {
                     let (from, to) = (y(c.after.max(c.before)), y(c.before));
                     let at = area.origin + point(x(c.time, area.size.width) - px(2.), from);
@@ -150,31 +181,48 @@ impl Shell {
         )
         .size_full();
         let labels = (0..=top / step)
-            .map(|level| quiet(size(level * step), &t).absolute().left_0().top(y(level * step) - px(9.)).text_size(px(13.)).line_height(px(18.)));
+            .map(|level| quiet(size(level * step), &t).absolute().left_0().top(y(level * step) - px(9.)).text_size(px(SMALL)).line_height(px(18.)));
         // Names only where there is room for them: the largest cleanups, not too close together.
         let mut largest = stats.cleanups.clone();
         largest.sort_by_key(|c| std::cmp::Reverse(c.freed));
         let mut named: Vec<bb_engine::bb_store::Cleanup> = vec![];
         for c in largest {
-            if named.len() < 5 && named.iter().all(|n| n.time.abs_diff(c.time) > took / 8) {
+            if named.len() < 5 && named.iter().all(|n| n.time.abs_diff(c.time) > past / 8) {
                 named.push(c);
             }
         }
         let names = named.into_iter().map(|c| {
             // To the left of the jump, where the line is lower down.
             let along = c.time.saturating_sub(start) as f32 / took as f32;
-            let tag = div().absolute().top(y(c.after.max(c.before)) - px(6.)).text_size(px(14.)).line_height(px(18.));
+            let tag = div().absolute().top(y(c.after.max(c.before)) - px(6.)).text_size(px(SMALL)).line_height(px(18.));
             let tag = if along < 0.12 {
                 tag.left(gpui::relative(along)).ml(px(10.)).mt(px(-22.))
             } else {
                 tag.right(gpui::relative(1.0 - along)).mr(px(10.)).text_right()
             };
-            tag.child(strong(format!("+{}", size(c.freed)))).child(quiet(short_day(c.time), &t).text_size(px(13.)))
+            tag.child(strong(format!("+{}", size(c.freed)))).child(quiet(short_day(c.time), &t))
         });
-        let days = took / DAY;
+        let days = past / DAY;
+        let today = past as f32 / took as f32;
         let marks = (0..=4u64).map(|i| {
             let mark = div().absolute().top_0();
-            if i == 4 { mark.right_0().child("Today") } else { mark.left(gpui::relative(i as f32 / 4.0)).child(short_day(start + took / 4 * i)) }
+            if i == 4 {
+                mark.right(gpui::relative(1. - today)).child("Today")
+            } else {
+                mark.left(gpui::relative(i as f32 / 4.0 * today)).child(short_day(start + past / 4 * i))
+            }
+        });
+        // Right above the dashed line.
+        let warns = full.map(|until| {
+            let tag = div()
+                .absolute()
+                .right_0()
+                .top((y(free_now) - px(44.)).max(px(0.)))
+                .text_right()
+                .text_size(px(SMALL))
+                .line_height(px(18.))
+                .text_color(t.amber_text);
+            tag.child(strong("Full")).child(short_day(end + until))
         });
         let first = if days >= DAYS - 1 { format!("Free space, last {DAYS} days") } else { format!("Free space, last {}", many(days.max(1), "day")) };
         div()
@@ -207,14 +255,24 @@ impl Shell {
                             cx.notify();
                         }
                     }))
-                    .child(div().relative().size_full().children(labels).child(div().relative().h_full().ml(px(GUTTER)).child(draw).children(names))),
+                    .child(
+                        div()
+                            .relative()
+                            .size_full()
+                            .children(labels)
+                            .child(div().relative().h_full().ml(px(GUTTER)).child(draw).children(names).children(warns)),
+                    ),
             )
-            .child(div().relative().h(px(20.)).ml(px(GUTTER)).text_size(px(13.5)).text_color(t.ink2).children(marks))
+            .child(div().relative().h(px(20.)).ml(px(GUTTER)).text_size(px(SMALL)).text_color(t.ink2).children(marks))
             .into_any_element()
     }
 
     fn by_month(&self, stats: &Rc<Stats>, cx: &Context<Self>) -> impl IntoElement {
         let t = &self.theme;
+        if stats.year() == 0 {
+            let words = "Nothing yet. Each month gets a bar here, from the first cleanup on.";
+            return div().flex().flex_col().gap(px(4.)).child(heading("year", "Removed in a year")).child(say("month", words).text_color(t.ink2));
+        }
         let most = stats.months.iter().map(|m| m.removed.iter().sum::<u64>()).max().unwrap_or(0).max(1);
         let picked = self.month.unwrap_or(stats.months.len().saturating_sub(1));
         let text = |m: &Month| {
@@ -246,7 +304,7 @@ impl Shell {
                     let n = m.removed.get(g).copied().filter(|n| *n > 0)?;
                     Some(div().w(px(24.)).h(px((n as f32 / most as f32 * 160.).max(3.))).rounded(px(3.)).bg(t.mark(g)))
                 }))
-                .child(div().mt(px(6.)).text_size(px(13.5)).child(SharedString::from(m.name.clone())))
+                .child(div().mt(px(6.)).text_size(px(SMALL)).child(SharedString::from(m.name.clone())))
         });
         let legend = group_names().into_iter().enumerate().map(|(g, name)| {
             let mut name = name.to_owned();
@@ -262,7 +320,70 @@ impl Shell {
             .child(heading("year", format!("{} removed in a year", size(stats.year()))))
             .child(say("month", stats.months.get(picked).map(text).unwrap_or_default()).text_color(t.ink2))
             .child(div().mt(px(8.)).flex().children(bars))
-            .child(div().mt(px(8.)).flex().gap(px(20.)).text_size(px(14.)).text_color(t.ink2).children(legend))
+            .child(div().mt(px(8.)).flex().gap(px(20.)).text_size(px(SMALL)).text_color(t.ink2).children(legend))
+    }
+
+    /// Where the space went since a while ago, folder by folder. Each opens in the long list.
+    fn what_grew(&self, stats: &Stats, cx: &Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        let ago = ["yesterday", "a week ago", "a month ago"].get(self.back).copied().unwrap_or_default();
+        let grew = stats.grew.get(self.back).and_then(Option::as_ref);
+        let title = match grew {
+            Some(g) if g.more > 0 => format!("{} more than {ago}", size(g.more)),
+            Some(_) => format!("Nothing grew since {ago}"),
+            None => "What grew".into(),
+        };
+        let words = match grew {
+            None => "Byebytes needs two scans to compare.".into(),
+            Some(Grew { from, lost: Some(lost), more, .. }) if lost > more => {
+                format!("Since {}, your disk lost {}. The rest is in files Byebytes does not look at.", long_day(*from), size(*lost))
+            }
+            Some(g) if g.all > g.folders.len() => format!("Since {}, in {}. These grew the most.", long_day(g.from), many(g.all as u64, "folder")),
+            Some(g) => format!("Since {}.", long_day(g.from)),
+        };
+        let this = cx.entity().downgrade();
+        let rows = grew.into_iter().flat_map(|g| &g.folders).enumerate().map(|(i, (folder, kind, group, more))| {
+            let at = self.model.rows.iter().position(|r| r.path == *folder);
+            let shown = short(folder, &self.env.home);
+            let hover = t.hover;
+            control(("grew", i), Role::Button, format!("{shown}, {kind}, {} more", exact(*more)), t)
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .min_h(px(38.))
+                .border_t_1()
+                .border_color(t.line)
+                .when(at.is_some(), |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    let row = at.and_then(|r| Some((r, this.model.rows.get(r)?.kind)));
+                    if let Some((row, kind)) = row {
+                        this.look_inside(kind, Some(row), window, cx);
+                    }
+                }))
+                .child(swatch(*group, t))
+                .child(path(shown).flex_1())
+                .child(quiet(kind.clone(), t).flex_none().max_w(gpui::relative(0.4)).truncate().text_size(px(SMALL)))
+                .child(div().flex_none().w(px(80.)).text_right().child(SharedString::from(format!("+{}", exact(*more)))))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(div().h(px(HEAD)).flex().items_center().justify_between().gap(px(16.)).child(heading("grew", title)).child(segments(
+                "back",
+                "Compare with",
+                &[(0usize, "Day"), (1, "Week"), (2, "Month")],
+                self.back,
+                t,
+                move |back, _, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        this.back = back;
+                        cx.notify();
+                    });
+                },
+            )))
+            .child(say("grew-how", words).text_color(t.ink2))
+            .child(div().mt(px(8.)).children(rows))
     }
 
     fn grows_back(&self, stats: &Stats) -> impl IntoElement {
@@ -271,8 +392,13 @@ impl Shell {
         let most = stats.grows.first().map_or(1, |g| g.2.max(1));
         let title = if all == 0 { "What grows back".into() } else { format!("{} grows back every day", size(all)) };
         let words = if all == 0 { "Byebytes needs a day of scans to say this." } else { "Average for each day over the last 90 days." };
-        div().flex().flex_col().gap(px(4.)).child(heading("grows", title)).child(say("grows-how", words).text_color(t.ink2)).child(
-            div().mt(px(8.)).flex().flex_col().gap(px(12.)).children(stats.grows.iter().take(6).enumerate().map(|(i, (name, group, bytes))| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(div().h(px(HEAD)).flex().items_center().child(heading("grows", title)))
+            .child(say("grows-how", words).text_color(t.ink2))
+            .child(div().mt(px(8.)).flex().flex_col().gap(px(12.)).children(stats.grows.iter().take(6).enumerate().map(|(i, (name, group, bytes))| {
                 div()
                     .id(("grow", i))
                     .role(Role::Label)
@@ -280,7 +406,7 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(px(14.))
-                    .child(div().flex_none().w(px(170.)).truncate().child(SharedString::from(name.clone())))
+                    .child(div().flex_none().w(px(184.)).truncate().child(SharedString::from(name.clone())))
                     .child(
                         div()
                             .flex_1()
@@ -288,8 +414,7 @@ impl Shell {
                             .child(div().h(px(15.)).rounded(px(4.)).bg(t.mark(*group)).w(gpui::relative((*bytes as f32 / most as f32).max(0.01)))),
                     )
                     .child(div().flex_none().w(px(66.)).text_right().child(exact(*bytes)))
-            })),
-        )
+            })))
     }
 
     fn records(&self, stats: &Stats) -> impl IntoElement {
@@ -326,8 +451,8 @@ impl Shell {
                     .aria_label(SharedString::from(format!("{name}: {value}. {words}")))
                     .gap(px(16.))
                     .py(px(8.))
-                    .child(div().flex_1().min_w_0().child(strong(name)).child(quiet(words, t).text_size(px(14.)).truncate()))
-                    .child(div().flex_none().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child(SharedString::from(value)))
+                    .child(div().flex_1().min_w_0().child(strong(name)).child(quiet(words, t).text_size(px(SMALL)).truncate()))
+                    .child(div().flex_none().text_size(px(HEADING)).font_weight(FontWeight::SEMIBOLD).child(SharedString::from(value)))
             })))
     }
 
@@ -338,11 +463,14 @@ impl Shell {
             None => div().into_any_element(),
             Some(Err(why)) => say("answer-problem", why.clone()).text_color(t.amber_text).into_any_element(),
             Some(Ok(table)) => {
+                let columns = widths(&table.columns, &table.rows);
+                let home = self.env.home.display().to_string();
                 let row = |cells: &[String]| {
-                    div()
-                        .flex()
-                        .gap(px(16.))
-                        .children(cells.iter().enumerate().map(|(i, c)| mono(c.clone()).flex_1().min_w_0().truncate().when(i > 0, |d| d.text_right())))
+                    div().flex().gap(px(20.)).children(cells.iter().zip(&columns).map(|(cell, (wide, is_number))| {
+                        let cell = path(if cell.starts_with(&home) { short(std::path::Path::new(cell), &self.env.home) } else { cell.clone() });
+                        let cell = if let Some(wide) = wide { cell.flex_none().w(px(*wide)) } else { cell.flex_1() };
+                        cell.when(*is_number, |d| d.text_right())
+                    }))
                 };
                 let empty = table.rows.is_empty();
                 div()
@@ -371,7 +499,15 @@ impl Shell {
                     .child(button("export", "Export CSV", Look::Small, true, t, on(cx, |this, _, cx| this.export(cx))))
                     .child(button("open-db", "Show history.db", Look::Small, true, t, on(cx, move |_, _, cx| cx.reveal_path(&file)))),
             )
-            .child(say("ask-how", "Ask in SQL. The tables are removed, found and free_space. Nothing you type here can change them.").text_color(t.ink2))
+            .child(say_code("ask-how", "In SQL, from the tables `removed`, `found` and `free_space`. Nothing you type can change them.", t.ink2))
+            .child(div().flex().flex_wrap().gap(px(8.)).children(QUESTIONS.into_iter().enumerate().map(|(i, (name, question))| {
+                button(("ready", i), name, Look::Small, true, t, {
+                    on(cx, move |this, _, cx| {
+                        this.question.update(cx, |input, cx| input.set(question, cx));
+                        this.ask_history(cx);
+                    })
+                })
+            })))
             .child(div().flex().gap(px(10.)).child(div().flex_1().min_w_0().child(self.question.clone())).child(button(
                 "ask-now",
                 "Ask",
@@ -387,6 +523,15 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn columns_are_as_wide_as_what_is_in_them() {
+        let row = |a: &str, b: &str| vec![a.to_owned(), b.to_owned()];
+        let long = "/home/me/code/a-very-long-name/target";
+        let got = widths(&row("path", "gb"), &[row(long, "11.2"), row("/b", "")]);
+        assert_eq!((got[0].0.is_none(), got[0].1, got[1].0.is_some(), got[1].1), (true, false, true, true));
+        assert!(!widths(&row("path", "gb"), &[])[1].1, "no rows, no numbers");
+    }
 
     #[test]
     fn scales_are_round_and_short() {

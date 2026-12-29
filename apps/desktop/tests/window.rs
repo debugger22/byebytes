@@ -230,6 +230,80 @@ fn look_inside_works_with_the_arrow_keys(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_project_is_one_line_with_all_that_it_takes(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let env = common::made_up_computer(temp.path(), false);
+    let mut screen = Screen::open(env.clone(), cx);
+    let before = screen.going();
+    screen.use_control("Look inside before you clean");
+    screen.use_control("Project");
+    screen.must_say("storefront-v1, 2 places, 8.7 GB");
+    screen.tab_to("Folders.");
+    screen.press("end");
+    screen.must_say("Shared by every project");
+    // Untick everything in the first one, and tick it again.
+    screen.press("home space");
+    assert!(screen.going() < before);
+    screen.press("space");
+    assert_eq!(screen.going(), before);
+    // Open it. Its folders are named from the project on.
+    screen.press("right down");
+    screen.must_say("Why it is on the list");
+    screen.press("left");
+    let project = screen.shell.read_with(screen.cx, |s, _| s.list.bundles[0].project.clone()).unwrap();
+    screen.use_control("Copy path");
+    screen.must_say("Copied");
+    assert_eq!(screen.cx.read_from_clipboard().unwrap().text().unwrap(), project.display().to_string());
+    screen.use_control("Keep all of it");
+    assert!(matches!(&env.store().unwrap().keeps().unwrap()[..], [Kept { keep: Keep::Path(p), .. }] if *p == project));
+    screen.must_say("You keep all of it.");
+    assert!(screen.going() < before);
+    // A search shows only what it found, on both sides.
+    screen.press(&main_key("f"));
+    screen.cx.simulate_input("svelte");
+    screen.settle();
+    assert!(screen.says(".svelte-kit") && !screen.says("node_modules, Kept"));
+}
+
+#[gpui::test]
+fn typing_gets_you_anywhere(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let mut screen = Screen::open(common::made_up_computer(temp.path(), true), cx);
+    let open = |screen: &mut Screen<'_>, text: &str| {
+        screen.press(&main_key("k"));
+        screen.must_say("Places to go");
+        screen.cx.simulate_input(text);
+        screen.settle();
+    };
+    let page = |screen: &mut Screen<'_>| screen.shell.read_with(screen.cx, |s, _| (s.page, s.inside, s.palette));
+    open(&mut screen, "sched");
+    screen.press("enter");
+    assert_eq!(page(&mut screen), (Page::Schedule, false, None));
+    // The arrows and Tab stay inside, and go around at the ends.
+    open(&mut screen, "");
+    screen.press("up down down tab shift-tab enter");
+    assert_eq!(page(&mut screen).0, Page::Keep);
+    // A project opens with everything in it.
+    open(&mut screen, "storefront-v1");
+    screen.press("enter");
+    assert_eq!(page(&mut screen), (Page::Clean, true, None));
+    screen.must_say("node_modules, 8 months ago");
+    // So does a kind.
+    open(&mut screen, "gradle downloads");
+    screen.press("enter");
+    screen.must_say("Gradle downloads, 1 place, 12 GB");
+    // Nothing by that name does nothing, and Escape closes only the menu.
+    open(&mut screen, "no such thing");
+    screen.must_say("Nothing is called that.");
+    screen.press("enter escape");
+    assert_eq!(page(&mut screen), (Page::Clean, true, None));
+    assert!(screen.focused().is_some(), "the keyboard is back where it was");
+    // Nothing in the menu removes anything.
+    let names = screen.shell.read_with(screen.cx, |s, _| s.command_names());
+    assert!(names.iter().all(|n| !n.starts_with("Clean ") || n == "Clean up"), "{names:?}");
+}
+
+#[gpui::test]
 fn what_is_kept_is_written_down(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let env = common::made_up_computer(temp.path(), false);
@@ -277,7 +351,7 @@ fn the_schedule_is_saved(cx: &mut TestAppContext) {
     screen.press(&main_key("5"));
     screen.use_control("Monthly, Last Sunday");
     screen.must_say("Last Sunday at");
-    screen.use_control("Downloads again, such as node_modules and package caches");
+    screen.use_control("Downloads again, like node_modules and package caches");
     screen.use_control("18:00");
     screen.use_control("40");
     let now = settings();
@@ -348,9 +422,15 @@ fn stats_answer_questions_and_change_nothing(cx: &mut TestAppContext) {
     let env = common::made_up_computer(temp.path(), true);
     let mut screen = Screen::open(env.clone(), cx);
     screen.press(&main_key("4"));
-    screen.must_say("Your disk is full in");
+    screen.must_say("Your disk will be full in");
     screen.must_say("Free space, last 90 days");
     screen.must_say("removed in a year");
+    screen.must_say("more than a week ago");
+    // The made-up folders are as large as 30 days ago, so there is nothing to show for a month.
+    screen.use_control("Month");
+    screen.must_say("Nothing grew since a month ago");
+    screen.use_control("Day");
+    screen.must_say("more than yesterday");
     screen.use_control("Ask");
     assert!(screen.shell.read_with(screen.cx, |s, _| s.answer.as_ref().unwrap().as_ref().unwrap().rows.len() == 5));
     screen.tab_to("Question in SQL");
@@ -359,6 +439,10 @@ fn stats_answer_questions_and_change_nothing(cx: &mut TestAppContext) {
     screen.press("enter");
     assert!(screen.shell.read_with(screen.cx, |s, _| s.answer.as_ref().unwrap().is_err()));
     assert!(env.store().unwrap().totals().unwrap().removed > 0);
+    // A folder that grew opens in the long list.
+    screen.use_control("Week");
+    screen.use_control("~/.ollama/models, AI models, 3.4 GB more");
+    screen.must_say("Why it is on the list");
 }
 
 #[gpui::test]

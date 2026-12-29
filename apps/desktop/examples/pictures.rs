@@ -1,6 +1,6 @@
 //! Saves a picture of every page, in dark and light, from a made-up computer.
 //!
-//!     cargo run -p byebytes-app --example pictures -- <folder>
+//!     cargo run -p byebytes-app --example pictures -- <folder> [page or "all"] [width height]
 #![allow(clippy::unwrap_used)]
 
 #[cfg(target_os = "macos")]
@@ -21,21 +21,22 @@ fn main() {
     use bb_scan::{Part, Size};
     use byebytes_app::{
         prepare,
-        shell::{Done, Page, Phase, Shell, Topic, Waking},
+        shell::{Done, Entry, Page, Phase, Shell, Topic, Waking},
     };
     use gpui::{AppContext, Context, VisualTestAppContext, Window, px, size};
     use std::{path::PathBuf, rc::Rc, time::Duration};
 
     const GB: u64 = 1_000_000_000;
     let to = PathBuf::from(std::env::args().nth(1).unwrap_or("pictures".into()));
-    let only = std::env::args().nth(2);
+    let only = std::env::args().nth(2).filter(|o| o != "all");
+    let side = |at, usual: f32| px(std::env::args().nth(at).map_or(usual, |n| n.parse().unwrap()));
     std::fs::create_dir_all(&to).unwrap();
     let temp = tempfile::tempdir().unwrap();
     let env = common::made_up_computer(temp.path(), true);
     let mut cx = VisualTestAppContext::new(gpui_platform::current_platform(false));
     cx.update(prepare);
     let for_window = env.clone();
-    let window = cx.open_offscreen_window(size(px(1280.), px(900.)), |window, cx| cx.new(|cx| Shell::new(for_window, window, cx))).unwrap();
+    let window = cx.open_offscreen_window(size(side(3, 1280.), side(4, 900.)), |window, cx| cx.new(|cx| Shell::new(for_window, window, cx))).unwrap();
 
     type Pose = fn(&mut Shell, &mut Window, &mut Context<Shell>);
     let poses: &[(&str, Pose)] = &[
@@ -46,13 +47,31 @@ fn main() {
         }),
         ("cleaning", |s, _, cx| {
             s.go(Page::Clean, cx);
-            s.phase = Phase::Cleaning(Done { removed: 61 * GB, held: 0, left: vec![] });
+            s.phase = Phase::Cleaning(Done { removed: 61 * GB, ..Done::default() });
         }),
         ("inside", |s, window, cx| {
             s.phase = Phase::Ready;
             s.look_inside(0, Some(0), window, cx);
         }),
+        ("kind", |s, window, cx| {
+            s.inside_by(false, cx);
+            s.open_at(Some(Entry::Kind(0)), window, cx);
+        }),
+        ("project", |s, window, cx| {
+            s.inside_by(true, cx);
+            s.open_at(Some(Entry::Project(0)), window, cx);
+        }),
+        ("menu", |s, window, cx| {
+            s.group_by(false, cx);
+            s.go(Page::Clean, cx);
+            s.open_palette(window, cx);
+        }),
+        ("done", |s, _, cx| {
+            s.go(Page::Clean, cx);
+            s.phase = Phase::Done(Done { removed: 124 * GB, held: 12 * GB, ..Done::default() });
+        }),
         ("sleep", |s, window, cx| {
+            s.phase = Phase::Ready;
             s.look_inside(0, Some(0), window, cx);
             s.sleepy = Some(s.env.home.join("code/relay"));
         }),
@@ -90,10 +109,14 @@ fn main() {
             cx.update_window(window.into(), |_, window, cx| {
                 window.root::<Shell>().flatten().unwrap().update(cx, |shell, cx| {
                     shell.problem = None;
+                    shell.palette = None;
                     shell.inside = false;
                     shell.hover = None;
                     shell.sleepy = None;
                     shell.waking = None;
+                    shell.topic = Topic::Kind(0);
+                    (shell.known.asleep, shell.known.newer, shell.known.waiting) = Default::default();
+                    shell.phase = Phase::Ready;
                     shell.agent = Some(true);
                     shell.disk = (31 * GB, 494 * GB);
                     shell.choose_shade(shade, window, cx);

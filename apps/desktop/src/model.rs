@@ -36,6 +36,8 @@ pub struct Row {
     pub from: From,
     pub kind: usize,
     pub path: PathBuf,
+    /// The Git repo it belongs to. Shared caches have none.
+    pub project: Option<PathBuf>,
     pub shown: String,
     pub frees: u64,
     pub files: u64,
@@ -74,6 +76,11 @@ pub struct Sum {
 }
 
 impl Sum {
+    /// The size to show for it: what goes, or else what could go. When it is all kept, how much that is.
+    pub fn shown(&self) -> u64 {
+        [self.going, self.left(), self.kept].into_iter().find(|n| *n > 0).unwrap_or(0)
+    }
+
     fn add(&mut self, o: &Self) {
         self.all += o.all;
         self.all_count += o.all_count;
@@ -83,6 +90,24 @@ impl Sum {
         self.kept += o.kept;
         self.kept_count += o.kept_count;
         self.gone += o.gone;
+    }
+
+    fn count(&mut self, row: &Row, is_held_first: bool) {
+        self.all += row.frees;
+        self.all_count += 1;
+        match row.fate {
+            Fate::Free if row.ticked => {
+                self.going += row.frees;
+                self.going_count += 1;
+                self.held_first += if is_held_first { row.frees } else { 0 };
+            }
+            Fate::Free => {}
+            Fate::Kept => {
+                self.kept += row.frees;
+                self.kept_count += 1;
+            }
+            Fate::Gone | Fate::Held => self.gone += row.frees,
+        }
     }
 
     /// Neither kept nor gone.
@@ -116,6 +141,39 @@ fn order(group: Group) -> u8 {
     }
 }
 
+/// Finds the repo around a folder, and looks at each folder only once.
+struct Repos<'a> {
+    home: &'a Path,
+    known: HashMap<PathBuf, Option<PathBuf>>,
+}
+
+impl Repos<'_> {
+    fn around(&mut self, path: &Path) -> Option<PathBuf> {
+        let (mut seen, mut found) = (vec![], None);
+        for folder in path.ancestors().skip(1).take_while(|a| *a != self.home && a.parent().is_some()) {
+            if let Some(known) = self.known.get(folder) {
+                found = known.clone();
+                break;
+            }
+            seen.push(folder.to_owned());
+            if folder.join(".git").exists() {
+                found = Some(folder.to_owned());
+                break;
+            }
+        }
+        self.known.extend(seen.into_iter().map(|folder| (folder, found.clone())));
+        found
+    }
+}
+
+/// Rows that belong together: one project, or everything that no project owns.
+#[derive(Clone, Debug, Default)]
+pub struct Bundle {
+    pub project: Option<PathBuf>,
+    pub name: String,
+    pub rows: Vec<usize>,
+}
+
 impl Model {
     /// This looks at the disk, so it runs away from the drawing.
     pub fn new(report: Arc<Report>, rules: &RuleSet, wishes: &Wishes, home: &Path) -> Self {
@@ -124,6 +182,7 @@ impl Model {
         let mut kinds: Vec<Kind> = vec![];
         let mut places: HashMap<(String, bool), usize> = HashMap::new();
         let mut rows = vec![];
+        let mut repos = Repos { home, known: HashMap::new() };
         let mut kind_of = |new: Kind| {
             let at = *places.entry((new.name.clone(), new.tool_only)).or_insert(kinds.len());
             match kinds.get_mut(at) {
@@ -147,6 +206,7 @@ impl Model {
                 from: From::Item(i),
                 kind,
                 path: item.path.clone(),
+                project: repos.around(&item.path),
                 shown: short(&item.path, home),
                 frees: item.size.frees,
                 files: item.size.files,
@@ -170,6 +230,7 @@ impl Model {
                 from: From::Tree(i),
                 kind,
                 path: tree.path.clone(),
+                project: Some(tree.repo.clone()),
                 shown: short(&tree.path, home),
                 frees: tree.size.frees,
                 files: tree.size.files,
@@ -216,28 +277,41 @@ impl Model {
         for kind in &mut self.kinds {
             let mut sum = Sum::default();
             for row in self.rows.get(kind.rows.clone()).unwrap_or_default() {
-                sum.all += row.frees;
-                sum.all_count += 1;
-                match row.fate {
-                    Fate::Free if row.ticked => {
-                        sum.going += row.frees;
-                        sum.going_count += 1;
-                        sum.held_first += if kind.group == Group::Look { row.frees } else { 0 };
-                    }
-                    Fate::Free => {}
-                    Fate::Kept => {
-                        sum.kept += row.frees;
-                        sum.kept_count += 1;
-                    }
-                    Fate::Gone | Fate::Held => sum.gone += row.frees,
-                }
+                sum.count(row, kind.group == Group::Look);
             }
             kind.sum = sum;
             self.sum.add(&sum);
         }
     }
 
-    fn can_tick(&self, row: usize) -> bool {
+    /// Everything on the list by project, the largest first. What they share comes last.
+    pub fn bundles(&self) -> Vec<Bundle> {
+        let mut found: HashMap<Option<&Path>, (u64, Vec<usize>)> = HashMap::new();
+        for (i, row) in self.rows.iter().enumerate() {
+            let one = found.entry(row.project.as_deref()).or_default();
+            one.0 += row.frees;
+            one.1.push(i);
+        }
+        let mut all: Vec<_> = found.into_iter().collect();
+        all.sort_by(|a, b| (a.0.is_none(), b.1.0, a.0).cmp(&(b.0.is_none(), a.1.0, b.0)));
+        let name = |p: &Path| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned();
+        let bundle = |(project, (_, mut rows)): (Option<&Path>, (u64, Vec<usize>))| {
+            rows.sort_by_key(|r| std::cmp::Reverse(self.rows.get(*r).map_or(0, |r| r.frees)));
+            Bundle { project: project.map(Path::to_owned), name: project.map_or("Shared by every project".into(), name), rows }
+        };
+        all.into_iter().map(bundle).collect()
+    }
+
+    /// What some rows add up to.
+    pub fn sum_of(&self, rows: &[usize]) -> Sum {
+        let mut sum = Sum::default();
+        for row in rows.iter().filter_map(|r| self.rows.get(*r)) {
+            sum.count(row, self.kinds.get(row.kind).is_some_and(|k| k.group == Group::Look));
+        }
+        sum
+    }
+
+    pub fn can_tick(&self, row: usize) -> bool {
         self.rows.get(row).is_some_and(|r| r.fate == Fate::Free && self.kinds.get(r.kind).is_some_and(|k| !k.tool_only))
     }
 
@@ -250,8 +324,22 @@ impl Model {
 
     /// Tick everything of a kind, or untick it if anything was ticked.
     pub fn flip_kind(&mut self, kind: usize) {
-        let Some((rows, on)) = self.kinds.get(kind).map(|k| (k.rows.clone(), k.sum.going_count == 0)) else { return };
-        for row in rows {
+        let rows: Vec<usize> = self.kinds.get(kind).map(|k| k.rows.clone().collect()).unwrap_or_default();
+        self.flip_rows(&rows);
+    }
+
+    /// The same for a project. What needs a look is ticked only if there is nothing else, so nobody
+    /// removes a worktree or an AI model without having seen it.
+    pub fn flip_project(&mut self, rows: &[usize]) {
+        let is_ticked = |r: &usize| self.rows.get(*r).is_some_and(|r| r.ticked && r.fate == Fate::Free);
+        let is_easy = |r: &&usize| self.can_tick(**r) && self.rows.get(**r).and_then(|r| self.kinds.get(r.kind)).is_some_and(|k| k.group != Group::Look);
+        let easy: Vec<usize> = rows.iter().filter(is_easy).copied().collect();
+        if easy.is_empty() || rows.iter().any(is_ticked) { self.flip_rows(rows) } else { self.flip_rows(&easy) }
+    }
+
+    pub fn flip_rows(&mut self, rows: &[usize]) {
+        let on = !rows.iter().any(|r| self.rows.get(*r).is_some_and(|r| r.ticked && r.fate == Fate::Free));
+        for row in rows.iter().copied() {
             if self.can_tick(row) {
                 self.rows.iter_mut().skip(row).take(1).for_each(|r| r.ticked = on);
             }
@@ -319,19 +407,11 @@ pub enum Cell {
     Free,
 }
 
-/// How much one block stands for, in bytes: a round number that fits the disk in `blocks`.
-pub fn block_size(total: u64, blocks: usize) -> u64 {
-    const GB: u64 = 1_000_000_000;
-    let least = total / (blocks as u64).max(1);
-    let nice = [GB / 10, GB / 5, GB / 4, GB / 2, GB, 2 * GB, 4 * GB, 5 * GB, 8 * GB, 10 * GB, 16 * GB, 20 * GB, 40 * GB, 50 * GB, 100 * GB];
-    nice.into_iter().find(|n| *n >= least).unwrap_or(least + 1)
-}
-
-/// The disk as blocks. Everything with a size worth a block gets one, and the rest is shared out by
-/// size, so the blocks always add up to the disk.
+/// The disk as blocks, and how many bytes one stands for. There are always as many as asked for, so
+/// the map has no ragged edge, and together they are always the whole disk.
 pub fn cells(model: &Model, free: u64, total: u64, blocks: usize) -> (Vec<Cell>, u64) {
-    let unit = block_size(total, blocks);
-    let count = ((total / unit) as usize).clamp(1, blocks);
+    let count = blocks.max(1);
+    let unit = (total / count as u64).max(1);
     let mut cells = vec![];
     let mut push = |cell: Cell, bytes: u64| cells.extend(std::iter::repeat_n(cell, ((bytes + unit / 2) / unit) as usize));
     for (i, kind) in model.kinds.iter().enumerate().filter(|(_, k)| k.group != Group::Report) {
@@ -400,6 +480,37 @@ pub mod tests {
     }
 
     #[test]
+    fn rows_come_together_by_project() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        for repo in ["a", "b"] {
+            fs::create_dir_all(home.join(repo).join(".git")).unwrap();
+        }
+        let mut m = model(home, &Wishes::default());
+        let seen = |m: &Model| m.bundles().iter().map(|b| (b.name.clone(), m.sum_of(&b.rows).all / GB, m.sum_of(&b.rows).going / GB)).collect::<Vec<_>>();
+        // `c` is no repo, and the models belong to nobody.
+        assert_eq!(seen(&m), [("b".into(), 14, 14), ("a".into(), 3, 3), ("Shared by every project".into(), 8, 1)]);
+        let b = m.bundles().remove(0);
+        assert_eq!(b.rows.iter().map(|r| m.rows[*r].frees / GB).collect::<Vec<_>>(), [9, 5]);
+        m.flip_rows(&b.rows);
+        assert_eq!(seen(&m)[0], ("b".into(), 14, 0));
+        m.tick(b.rows[1], true);
+        m.flip_rows(&b.rows);
+        assert_eq!(seen(&m)[0].2, 0, "anything ticked is unticked first");
+        m.flip_rows(&b.rows);
+        assert_eq!(seen(&m)[0].2, 14);
+        // The models at the end need a look, so the rest is ticked without them.
+        let shared = m.bundles().remove(2).rows;
+        m.flip_project(&shared);
+        assert_eq!(seen(&m)[2].2, 0);
+        m.flip_project(&shared);
+        assert_eq!(seen(&m)[2].2, 1);
+        let models: Vec<usize> = shared.into_iter().filter(|r| m.rows[*r].path.ends_with("models")).collect();
+        m.flip_project(&models);
+        assert_eq!(seen(&m)[2].2, 8, "with nothing else to tick, a person means these");
+    }
+
+    #[test]
     fn what_is_kept_can_never_be_ticked() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path();
@@ -438,13 +549,13 @@ pub mod tests {
         let m = model(temp.path(), &Wishes::default());
         for (free, total) in [(31, 512), (0, 494), (494, 494), (900, 494), (5, 8), (100, 4000), (0, 1)] {
             let (cells, unit) = cells(&m, free * GB, total * GB, 512);
-            assert!(cells.len() <= 512 && !cells.is_empty(), "{free} {total}");
-            assert_eq!(cells.len(), ((total * GB) / unit) as usize);
+            assert_eq!(cells.len(), 512, "{free} {total}");
+            assert!((total * GB).abs_diff(unit * 512) < 512);
             assert!(cells.iter().filter(|c| **c == Cell::Free).count() as u64 * unit <= free * GB + unit);
         }
         let (cells, unit) = cells(&m, 31 * GB, 512 * GB, 512);
         assert_eq!((unit, cells.iter().filter(|c| matches!(c, Cell::Kind(0, true))).count()), (GB, 9));
-        assert_eq!(super::cells(&Model::default(), 0, 0, 512).0.len(), 1);
+        assert_eq!(super::cells(&Model::default(), 0, 0, 512).0.len(), 512);
     }
 
     #[test]

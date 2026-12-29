@@ -5,16 +5,83 @@ use crate::{
     theme::{Theme, gradient, lighter, mix},
 };
 use bb_rules::Group;
-use gpui::{BorderStyle, Bounds, BoxShadow, Corners, Hsla, IntoElement, Pixels, Point, Styled, Window, canvas, point, px, quad, size, transparent_black};
+use gpui::{
+    App, AvailableSpace, BorderStyle, Bounds, BoxShadow, Corners, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, Pixels,
+    Point, Style, Styled, Window, canvas, point, px, quad, size, transparent_black,
+};
 use std::{cell::Cell as Slot, collections::HashMap, rc::Rc, time::Instant};
 
 /// The most blocks a map has.
 pub const BLOCKS: usize = 512;
 /// How long one block takes to leave.
 pub const LEAVE: f32 = 0.55;
+/// The part of each step that stays empty, up to a few pixels.
+const GAP: f32 = 0.15;
+const MOST: Pixels = px(4.);
 
 /// Where the map was drawn last, to tell which block the pointer is on.
 pub type Place = Rc<Slot<Bounds<Pixels>>>;
+
+/// Small blocks in rows, each as wide as what is around them, whatever that is.
+pub struct Tiles(pub Vec<Hsla>);
+
+impl Tiles {
+    const STEP: f32 = 21.;
+    const GAP: Pixels = px(3.);
+
+    /// How many fit side by side, and from one to the next.
+    fn fit(width: Pixels) -> (usize, Pixels) {
+        let columns = (((width + Self::GAP) / px(Self::STEP)) as usize).max(1);
+        (columns, (width + Self::GAP) / columns as f32)
+    }
+}
+
+impl Element for Tiles {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, _: &mut App) -> (LayoutId, ()) {
+        let all = self.0.len();
+        let style = Style { size: size(gpui::relative(1.).into(), gpui::Length::Auto), ..Style::default() };
+        let layout = window.request_measured_layout(style, move |known, space, _, _| {
+            let width = known.width.unwrap_or(match space.width {
+                AvailableSpace::Definite(w) => w,
+                _ => px(Self::STEP * 10.),
+            });
+            let (columns, step) = Self::fit(width);
+            size(width, (step * all.div_ceil(columns) as f32 - Self::GAP).max(px(0.)))
+        });
+        (layout, ())
+    }
+
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, (): &mut (), _: &mut Window, _: &mut App) {}
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        area: Bounds<Pixels>,
+        (): &mut (),
+        (): &mut (),
+        window: &mut Window,
+        _: &mut App,
+    ) {
+        let (columns, step) = Self::fit(area.size.width);
+        let side = step - Self::GAP;
+        for (i, color) in self.0.iter().enumerate() {
+            let at = area.origin + point(step * (i % columns) as f32, step * (i / columns) as f32);
+            window.paint_quad(quad(Bounds::new(at, size(side, side)), Corners::all(px(4.)), *color, px(0.), transparent_black(), BorderStyle::default()));
+        }
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct Map {
@@ -46,6 +113,13 @@ impl Map {
         (blocks.div_ceil(rows), rows)
     }
 
+    /// From one block to the next, and how much of that is empty. The last column ends at the edge, so
+    /// there is one gap less than there are columns.
+    fn step(width: Pixels, columns: usize) -> (Pixels, Pixels) {
+        let step = width / (columns as f32 - GAP).max(1.);
+        if step * GAP <= MOST { (step, step * GAP) } else { ((width + MOST) / columns as f32, MOST) }
+    }
+
     fn kind(cell: Cell) -> Option<usize> {
         match cell {
             Cell::Kind(kind, _) | Cell::Gone(kind) => Some(kind),
@@ -60,7 +134,7 @@ impl Map {
     /// The kind under the pointer.
     pub fn kind_at(&self, at: Point<Pixels>, place: Bounds<Pixels>) -> Option<usize> {
         let (columns, rows) = self.shape();
-        let step = place.size.width / columns as f32;
+        let (step, _) = Self::step(place.size.width, columns);
         if step <= px(0.) || !place.contains(&at) {
             return None;
         }
@@ -85,8 +159,7 @@ impl Map {
 
     fn paint(&self, area: Bounds<Pixels>, t: &Theme, only: Option<usize>, glow: bool, window: &mut Window) {
         let (columns, rows) = self.shape();
-        let step = area.size.width / columns as f32;
-        let gap = (step * 0.15).min(px(4.));
+        let (step, gap) = Self::step(area.size.width, columns);
         let side = step - gap;
         let radii = Corners::all((side * 0.22).min(px(5.)));
         // Where each group starts and ends, so its colours run from one end to the other.
