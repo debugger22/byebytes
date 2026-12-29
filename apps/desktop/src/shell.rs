@@ -7,18 +7,18 @@ use crate::{
     model::{Cell, Fate, From, Model, Row, Wishes, cells},
     parts::Click,
     stats::Stats,
-    theme::{self, Theme, glow},
+    theme::{self, Theme},
     work::{Job, News, Program, ask},
 };
 use bb_engine::{
-    bb_store::{self, Asleep, Cleanup, Keep, Kept, Removal, Settings, Store, Table, Until, now},
+    bb_store::{self, Asleep, Cleanup, Keep, Kept, Removal, Settings, Shade, Store, Table, Until, now},
     talk::{Line, Needs, Ticked},
 };
 use bb_rules::{Group, RuleSet};
 use bb_scan::{Part, Report};
 use gpui::{
-    App, AppContext, ClickEvent, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyBinding, Role, SharedString, Subscription, UniformListScrollHandle,
-    Window, WindowControlArea, actions, canvas, div, point, prelude::*, px, size,
+    App, AppContext, ClickEvent, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyBinding, Role, SharedString, Subscription, Toggled,
+    UniformListScrollHandle, Window, WindowAppearance, WindowControlArea, actions, canvas, div, point, prelude::*, px, size,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -271,7 +271,10 @@ pub fn on(cx: &Context<Shell>, act: impl Fn(&mut Shell, &mut Window, &mut Contex
 
 impl Shell {
     pub fn new(env: Env, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let theme = Theme::of(window.appearance());
+        // Read before the first picture, so the window never opens in the wrong colours.
+        let settings = env.store().and_then(|s| s.settings().map_err(|e| e.to_string())).unwrap_or_default();
+        force(settings.shade, cx);
+        let theme = Theme::of(settings.shade, window.appearance());
         let find = cx.new(|cx| Input::new("Find a folder or project", "Find a folder or project", false, theme, cx));
         let add = cx.new(|cx| Input::new("Folder or pattern to keep", "~/code/my-project/**", true, theme, cx));
         let question = cx.new(|cx| Input::new("Question in SQL", "SELECT …", true, theme, cx));
@@ -279,7 +282,7 @@ impl Shell {
         let watch = vec![
             // A button can be gone after it was used. Without this, the keys would go nowhere.
             cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)),
-            cx.observe_window_appearance(window, |this, window, cx| this.set_theme(Theme::of(window.appearance()), cx)),
+            cx.observe_window_appearance(window, |this, window, cx| this.set_theme(Theme::of(this.known.settings.shade, window.appearance()), cx)),
             cx.subscribe(&find, |this, _, typed, cx| {
                 if matches!(typed, Typed::Changed) {
                     this.list_again(cx);
@@ -308,7 +311,7 @@ impl Shell {
             page: Page::Clean,
             inside: false,
             model: Model::default(),
-            known: Known::default(),
+            known: Known { settings, ..Known::default() },
             map: Map::default(),
             place: Place::default(),
             unit: 1_000_000_000,
@@ -407,6 +410,21 @@ impl Shell {
             });
         }
         cx.notify();
+    }
+
+    pub fn choose_shade(&mut self, shade: Shade, window: &Window, cx: &mut Context<Self>) {
+        self.known.settings.shade = shade;
+        force(shade, cx);
+        self.set_theme(Theme::of(shade, window.appearance()), cx);
+        // Only this one, because the command line may have changed the rest. And not as a new
+        // schedule: after one of those, the agent skips a cleanup that is due.
+        let saved = self.env.store().and_then(|store| {
+            let save = || store.save_settings(&Settings { shade, ..store.settings()? });
+            save().map_err(|e| e.to_string())
+        });
+        if let Err(e) = saved {
+            self.problem = Some(e);
+        }
     }
 
     /// Show the last scan at once, then look again if it is old.
@@ -1092,57 +1110,97 @@ impl Shell {
                         .child(*name)
                 },
             )))
-            .child(div().ml_auto().flex_none().text_size(px(14.)).text_color(t.ink2).child(SharedString::from(match self.looking {
+            .child(div().flex_1().min_w_0().truncate().text_right().text_size(px(14.)).text_color(t.ink2).child(SharedString::from(match self.looking {
                 Some((0, _)) => "Looking".into(),
                 Some((folders, _)) => format!("Looking, {} so far", crate::words::many(folders, "folder")),
                 None => format!("System disk, {total}"),
             })))
+            .child(self.shade_picker(cx))
     }
 
-    /// Warm light before a cleanup, cool light after it and on the quieter pages.
-    fn backdrop(&self) -> impl IntoElement {
-        let t = self.theme;
-        let hot = match &self.phase {
-            _ if self.is_panel || !matches!(self.page, Page::Clean | Page::Keep) => 0.0,
-            Phase::Ready => 1.0,
-            Phase::Done(_) => 0.0,
-            Phase::Cleaning(_) => {
-                let going: usize = self.leaving.values().map(Vec::len).sum();
-                1.0 - self.map.left.len() as f32 / going.max(1) as f32
-            }
-        };
-        let shine = self.shine;
-        canvas(
-            |_, _, _| {},
-            move |area, (), window, _| {
-                window.paint_quad(gpui::fill(area, theme::gradient(155.0, t.ground, t.bg)));
-                if hot > 0.0 {
-                    window.paint_quad(gpui::fill(area, theme::gradient(155.0, t.hot_ground.opacity(hot), t.bg.opacity(hot))));
-                }
-                if !shine {
-                    return;
-                }
-                let mut light = |x: f32, y: f32, w: f32, h: f32, color: gpui::Hsla| {
-                    let at = area.origin + point(area.size.width * x - px(w / 2.), area.size.height * y - px(h / 2.));
-                    let shadows = glow(color, 190., 0.);
-                    window.paint_drop_shadows(gpui::Bounds::new(at, size(px(w), px(h))), gpui::Corners::all(px(h / 2.)), &shadows);
-                };
-                for ([a, b], strength, x) in [(t.hot, hot, 0.60), (t.cool, 1.0 - hot, 0.74)] {
-                    if strength > 0.0 {
-                        light(0.10, 0.02, 420., 280., a.opacity(strength * 0.9));
-                        light(x, -0.04, 620., 260., b.opacity(strength * 0.9));
-                    }
-                }
+    /// Dark, light, or whatever the computer uses.
+    fn shade_picker(&self, cx: &Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        let now = self.known.settings.shade;
+        let choices = [(Shade::Dark, "Dark"), (Shade::Light, "Light"), (Shade::Computer, "Same as the computer")];
+        div().id("shade").role(Role::RadioGroup).aria_label("Colours").occlude().flex().flex_none().gap(px(2.)).children(choices.into_iter().enumerate().map(
+            |(i, (shade, name))| {
+                let (is_on, hover) = (shade == now, t.hover);
+                control(("shade", i), Role::RadioButton, name, t)
+                    .aria_toggled(if is_on { Toggled::True } else { Toggled::False })
+                    .aria_position_in_set(i + 1)
+                    .aria_size_of_set(choices.len())
+                    .size(px(28.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(7.))
+                    .cursor_pointer()
+                    .map(|d| if is_on { d.bg(t.chosen) } else { d.hover(move |s| s.bg(hover)) })
+                    .on_click(on(cx, move |this, window, cx| this.choose_shade(shade, window, cx)))
+                    .child(shade_icon(shade, if is_on { t.on_chosen } else { t.ink2 }))
             },
-        )
-        .absolute()
-        .inset_0()
+        ))
+    }
+
+    fn backdrop(&self) -> impl IntoElement {
+        div().absolute().inset_0().bg(theme::gradient(180.0, self.theme.ground, self.theme.bg))
     }
 }
 
 /// Every page starts at its top.
 fn to_top(cx: &mut App) {
     cx.default_global::<Follow>().scroll.set_offset(point(px(0.), px(0.)));
+}
+
+/// Menus and the edge of the window follow too. Only a Mac can do this.
+fn force(shade: Shade, cx: &App) {
+    cx.set_window_appearance(match shade {
+        Shade::Dark => Some(WindowAppearance::Dark),
+        Shade::Light => Some(WindowAppearance::Light),
+        Shade::Computer => None,
+    });
+}
+
+/// A moon, a sun, or a circle that is half full.
+fn shade_icon(shade: Shade, color: gpui::Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |area, (), window, _| {
+            let at = |x: f32, y: f32| area.origin + point(px(x), px(y));
+            let round = |r: f32| point(px(r), px(r));
+            let mut line = gpui::PathBuilder::stroke(px(1.5));
+            let mut full = gpui::PathBuilder::fill();
+            match shade {
+                Shade::Dark => {
+                    full.move_to(at(9.2, 2.0));
+                    full.arc_to(round(6.0), px(0.), true, false, at(14.0, 9.6));
+                    full.arc_to(round(5.6), px(0.), false, true, at(9.2, 2.0));
+                }
+                Shade::Light => {
+                    full.move_to(at(4.8, 8.));
+                    full.arc_to(round(3.2), px(0.), true, true, at(11.2, 8.));
+                    full.arc_to(round(3.2), px(0.), true, true, at(4.8, 8.));
+                    for i in 0..8u8 {
+                        let (sin, cos) = (f32::from(i) * std::f32::consts::FRAC_PI_4).sin_cos();
+                        line.move_to(at(8. + 5.2 * cos, 8. + 5.2 * sin));
+                        line.line_to(at(8. + 6.9 * cos, 8. + 6.9 * sin));
+                    }
+                }
+                Shade::Computer => {
+                    full.move_to(at(8., 2.2));
+                    full.arc_to(round(5.8), px(0.), true, true, at(8., 13.8));
+                    line.move_to(at(8., 2.2));
+                    line.arc_to(round(5.8), px(0.), true, false, at(8., 13.8));
+                }
+            }
+            for path in [full.build(), line.build()].into_iter().flatten() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+    .flex_none()
+    .size(px(16.))
 }
 
 /// Four blocks, one of them leaving. The same as on the icon.

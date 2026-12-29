@@ -15,14 +15,13 @@ fn main() {
 #[cfg(target_os = "macos")]
 fn main() {
     use bb_engine::{
-        bb_store::{Asleep, now},
+        bb_store::{Asleep, Shade, now},
         talk::Needs,
     };
     use bb_scan::{Part, Size};
     use byebytes_app::{
         prepare,
         shell::{Done, Page, Phase, Shell, Topic, Waking},
-        theme::Theme,
     };
     use gpui::{AppContext, Context, VisualTestAppContext, Window, px, size};
     use std::{path::PathBuf, rc::Rc, time::Duration};
@@ -86,7 +85,7 @@ fn main() {
             cx.run_until_parked();
         }
     };
-    for (theme, mode) in [(Theme::dark(), "dark"), (Theme::light(), "light")] {
+    for (shade, mode) in [(Shade::Dark, "dark"), (Shade::Light, "light")] {
         for (name, pose) in poses.iter().filter(|(name, _)| only.as_ref().is_none_or(|o| o == name)) {
             cx.update_window(window.into(), |_, window, cx| {
                 window.root::<Shell>().flatten().unwrap().update(cx, |shell, cx| {
@@ -97,7 +96,7 @@ fn main() {
                     shell.waking = None;
                     shell.agent = Some(true);
                     shell.disk = (31 * GB, 494 * GB);
-                    shell.set_theme(theme, cx);
+                    shell.choose_shade(shade, window, cx);
                     shell.lay_out();
                     pose(shell, window, cx);
                 });
@@ -124,7 +123,7 @@ fn main() {
         }
     }
     // The small panel of the icon in the menu bar.
-    for (theme, mode) in [(Theme::dark(), "dark"), (Theme::light(), "light")] {
+    for (shade, mode) in [(Shade::Dark, "dark"), (Shade::Light, "light")] {
         if only.as_ref().is_some_and(|o| o != "panel") {
             break;
         }
@@ -135,7 +134,7 @@ fn main() {
             window.root::<Shell>().flatten().unwrap().update(cx, |shell, cx| {
                 shell.problem = None;
                 shell.disk = (31 * GB, 494 * GB);
-                shell.set_theme(theme, cx);
+                shell.choose_shade(shade, window, cx);
                 shell.lay_out();
             });
         })

@@ -21,6 +21,17 @@ pub enum Every {
     Month,
 }
 
+/// How the window looks.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Shade {
+    #[default]
+    Dark,
+    Light,
+    /// Whatever the computer uses.
+    Computer,
+}
+
 /// What people can change. A setting this version does not know is ignored, and one that is missing
 /// gets its default, so older and newer versions can share a file.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -45,6 +56,7 @@ pub struct Settings {
     pub ask: Vec<String>,
     /// Look once a day whether a newer version is out.
     pub updates: bool,
+    pub shade: Shade,
 }
 
 impl Default for Settings {
@@ -61,6 +73,7 @@ impl Default for Settings {
             folders: vec![],
             ask: vec![],
             updates: true,
+            shade: Shade::Dark,
         }
     }
 }

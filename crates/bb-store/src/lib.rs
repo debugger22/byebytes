@@ -23,7 +23,7 @@ pub use met::Met;
 pub use newest::page;
 pub use semver::Version;
 pub use stats::{Cleanup, Records, Removed, Table, ask, export};
-pub use watch::{Alert, AlertKind, Every, Found, Scan, Settings};
+pub use watch::{Alert, AlertKind, Every, Found, Scan, Settings, Shade};
 
 /// Where one removal has got to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

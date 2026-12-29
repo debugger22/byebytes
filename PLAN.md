@@ -10,7 +10,7 @@ Byebytes finds developer files that can be made or downloaded again, shows exact
 
 | Topic | Decision |
 |---|---|
-| Look | Direction A, the block map. Funnel Sans, dark first, light included |
+| Look | Direction A, the block map. Funnel Sans. Muted colours on graphite, easy to look at in the evening. Dark unless someone picks light, or the same as the computer |
 | Language | Rust throughout, with GPUI for the window |
 | "Look first" items | Held for 7 days, then removed |
 | Rules | Part of the code, and updated only with a release. They need evidence, not a name alone. New rules only report until turned on |

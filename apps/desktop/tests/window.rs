@@ -4,7 +4,7 @@
 
 mod common;
 
-use bb_store::{Every, Keep, Kept, Settings, Until, next_cleanup, now};
+use bb_store::{Every, Keep, Kept, Settings, Shade, Until, next_cleanup, now};
 use byebytes_app::{
     control::Follow,
     shell::{Env, Page, Phase, Shell},
@@ -285,6 +285,40 @@ fn the_schedule_is_saved(cx: &mut TestAppContext) {
     screen.use_control("Off, Only by hand");
     assert_eq!(settings().clean, Every::Off);
     screen.must_say("Only when you ask.");
+}
+
+#[gpui::test]
+fn the_colours_are_remembered_and_the_schedule_is_left_alone(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let env = common::made_up_computer(temp.path(), true);
+    let store = env.store().unwrap();
+    let before = store.mark("settings").unwrap();
+    let mut screen = Screen::open(env.clone(), cx);
+    let is_dark = |screen: &mut Screen<'_>| screen.shell.read_with(screen.cx, |s, _| s.theme.dark);
+    assert!(is_dark(&mut screen), "dark until someone chooses");
+    // Another program changes the schedule while the window is open.
+    store.save_settings(&Settings { hour: 13, ..store.settings().unwrap() }).unwrap();
+    screen.use_control("Light");
+    assert_eq!(screen.focused().unwrap().toggled, "True");
+    assert!(!is_dark(&mut screen));
+    let now = store.settings().unwrap();
+    assert_eq!((now.shade, now.hour, now.clean), (Shade::Light, 13, Every::Week));
+    assert_eq!(store.mark("settings").unwrap(), before, "the agent would skip a cleanup that is due");
+}
+
+#[gpui::test]
+fn the_window_and_the_panel_open_in_the_chosen_colours(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let env = common::made_up_computer(temp.path(), true);
+    let store = env.store().unwrap();
+    store.save_settings(&Settings { shade: Shade::Light, ..store.settings().unwrap() }).unwrap();
+    // Before anything else is read, so it never flashes.
+    cx.update(byebytes_app::prepare);
+    for panel in [false, true] {
+        let env = env.clone();
+        let (shell, cx) = cx.add_window_view(move |window, cx| if panel { Shell::panel(env, window, cx) } else { Shell::new(env, window, cx) });
+        assert!(!shell.read_with(cx, |s, _| s.theme.dark), "panel: {panel}");
+    }
 }
 
 #[gpui::test]

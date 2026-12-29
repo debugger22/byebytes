@@ -68,7 +68,7 @@ impl Map {
         (row < rows).then(|| self.cells.get(column * rows + row).copied()).flatten().and_then(Self::kind)
     }
 
-    /// Draw it. With `only`, everything else steps back. `soft` leaves out the glow, which computers
+    /// Draw it. With `only`, everything else steps back. Without `glow`, blocks leave without one. Computers
     /// without a graphics card draw too slowly.
     pub fn draw(&self, t: Theme, only: Option<usize>, glow: bool, place: Place) -> impl IntoElement {
         let (map, (columns, rows)) = (self.clone(), self.shape());
@@ -117,16 +117,13 @@ impl Map {
                     block.origin -= point(grow / 2., grow / 2. + side * 0.7 * p);
                     block.size = size(side + grow, side + grow);
                     if glow {
-                        shine(window, block, radii, color.opacity(0.9 * fade), 22.);
+                        shine(window, block, radii, color.opacity(0.45 * fade), 18.);
                     }
-                    window.paint_quad(quad(block, radii, lighter(color, 0.3).opacity(fade), px(0.), transparent_black(), BorderStyle::default()));
+                    window.paint_quad(quad(block, radii, lighter(color, 0.2).opacity(fade), px(0.), transparent_black(), BorderStyle::default()));
                 }
                 (Cell::Free | Cell::Gone(_), ..) | (_, _, Some(_)) => empty(window),
                 (Cell::Kind(_, true), Some(color), None) => {
-                    if glow && dim == 1.0 {
-                        shine(window, block, radii, color.opacity(t.glow), 12.);
-                    }
-                    let fill = gradient(150.0, lighter(color, 0.22).opacity(dim), color.opacity(dim));
+                    let fill = gradient(150.0, lighter(color, 0.10).opacity(dim), color.opacity(dim));
                     window.paint_quad(quad(block, radii, fill, px(0.), transparent_black(), BorderStyle::default()));
                 }
                 (Cell::Kind(_, false), Some(color), None) => outline(window, block, radii, color.opacity(dim), 1.5, color.opacity(0.14 * dim)),

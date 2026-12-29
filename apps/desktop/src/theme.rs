@@ -1,5 +1,6 @@
 //! Colours and type, for dark and light.
 
+use bb_engine::bb_store::Shade;
 use gpui::{App, Background, BoxShadow, Hsla, Rgba, SharedString, WindowAppearance, linear_color_stop, linear_gradient, point, px, rgb};
 use std::borrow::Cow;
 
@@ -10,6 +11,7 @@ pub const MONO: &str = "Geist Mono";
 pub struct Theme {
     pub dark: bool,
     pub bg: Hsla,
+    /// The page is a little lighter at the top.
     pub ground: Hsla,
     pub ink: Hsla,
     pub ink2: Hsla,
@@ -22,20 +24,18 @@ pub struct Theme {
     pub marks: [Hsla; 3],
     pub button: (u32, u32),
     pub on_button: Hsla,
-    pub button_glow: Hsla,
-    pub glow: f32,
+    pub button_shadow: Hsla,
     pub raise: Hsla,
     pub solid: Hsla,
     pub hover: Hsla,
+    /// The one of a few choices that is on.
+    pub chosen: Hsla,
+    pub on_chosen: Hsla,
     pub amber_text: Hsla,
-    pub pink_text: Hsla,
+    pub link: Hsla,
     pub selected: Hsla,
     pub code: Hsla,
     pub code_ink: Hsla,
-    /// Two soft lights behind the page, for before and after a cleanup.
-    pub hot: [Hsla; 2],
-    pub cool: [Hsla; 2],
-    pub hot_ground: Hsla,
 }
 
 fn hex(color: u32) -> Hsla {
@@ -68,69 +68,71 @@ pub fn glow(color: Hsla, blur: f32, down: f32) -> Vec<BoxShadow> {
 }
 
 impl Theme {
-    pub fn of(appearance: WindowAppearance) -> Self {
-        if matches!(appearance, WindowAppearance::Dark | WindowAppearance::VibrantDark) { Self::dark() } else { Self::light() }
+    pub fn of(shade: Shade, computer: WindowAppearance) -> Self {
+        let dark = match shade {
+            Shade::Dark => true,
+            Shade::Light => false,
+            Shade::Computer => matches!(computer, WindowAppearance::Dark | WindowAppearance::VibrantDark),
+        };
+        if dark { Self::dark() } else { Self::light() }
     }
 
+    /// Made for looking at in the evening: no pure white, no pure black, and no colour at full strength.
     pub fn dark() -> Self {
         Self {
             dark: true,
-            bg: hex(0x17163A),
-            ground: hex(0x0C2C46),
-            hot_ground: hex(0x3A1436),
-            ink: hex(0xF6F3FF),
-            ink2: hex(0xBDB9DC),
-            line: faint(0xFFFFFF, 0.13),
-            stay: hex(0x3B3B6B),
-            kept: hex(0xC9C4F2),
-            free: hex(0x56568C),
-            groups: [(0xFF9466, 0xFF3D8F), (0x7B6DFF, 0x24CDF2), (0xFFB938, 0xFFE07A)],
-            marks: [hex(0xFF5C93), hex(0x4AA3FA), hex(0xFFC24D)],
-            button: (0xFF9466, 0xFF4D94),
-            on_button: hex(0x240A1C),
-            button_glow: faint(0xFF4D94, 0.38),
-            glow: 0.45,
-            raise: faint(0xFFFFFF, 0.06),
-            solid: hex(0x232250),
-            hover: faint(0xFFFFFF, 0.08),
-            amber_text: hex(0xFFC766),
-            pink_text: hex(0xFF9DBF),
-            selected: faint(0xFF5C93, 0.18),
-            code: faint(0x06061C, 0.5),
-            code_ink: hex(0xF6F3FF),
-            hot: [faint(0xFF5C78, 0.34), faint(0xFF9466, 0.20)],
-            cool: [faint(0x24CDF2, 0.30), faint(0x50E6BE, 0.16)],
+            bg: hex(0x121316),
+            ground: hex(0x1A1B1F),
+            ink: hex(0xE3E2DD),
+            ink2: hex(0x9B9DA5),
+            line: faint(0xFFFFFF, 0.08),
+            stay: hex(0x2A2C32),
+            kept: hex(0x9FA3B0),
+            free: hex(0x50535C),
+            groups: [(0xD49B7F, 0xBE7676), (0x7F88BE, 0x73A9B8), (0xC4A062, 0xD8C28F)],
+            marks: [hex(0xCB887A), hex(0x7B9CC2), hex(0xCBAC71)],
+            button: (0xD9A289, 0xC98783),
+            on_button: hex(0x1D1312),
+            button_shadow: faint(0x000000, 0.30),
+            raise: faint(0xFFFFFF, 0.04),
+            solid: hex(0x1F2125),
+            hover: faint(0xFFFFFF, 0.06),
+            chosen: hex(0x3B3E46),
+            on_chosen: hex(0xF0EFEA),
+            amber_text: hex(0xD6B77F),
+            link: hex(0xDDA294),
+            selected: faint(0xCB887A, 0.14),
+            code: faint(0x000000, 0.32),
+            code_ink: hex(0xE3E2DD),
         }
     }
 
     pub fn light() -> Self {
         Self {
             dark: false,
-            bg: hex(0xF6F5FC),
-            ground: hex(0xDDF3FB),
-            hot_ground: hex(0xFFE1DC),
-            ink: hex(0x1B1740),
-            ink2: hex(0x565176),
-            line: faint(0x1B1740, 0.13),
-            stay: hex(0xCFCDE4),
-            kept: hex(0x6A6499),
-            free: hex(0xB1AECF),
-            groups: [(0xFF7A45, 0xE3177C), (0x5B4DF0, 0x08A6DE), (0xEE9A00, 0xF9C431)],
-            marks: [hex(0xDB2A74), hex(0x2F7BE6), hex(0xE08A00)],
-            button: (0xC93A14, 0xD31872),
+            bg: hex(0xF4F4F2),
+            ground: hex(0xFBFBFA),
+            ink: hex(0x1B1C20),
+            ink2: hex(0x5B5E66),
+            line: faint(0x1B1C20, 0.12),
+            stay: hex(0xD6D7DB),
+            kept: hex(0x71747E),
+            free: hex(0xACAFB7),
+            groups: [(0xD58A6C, 0xB95B60), (0x646FB4, 0x4A90A8), (0xBC8D3B, 0xD6B568)],
+            marks: [hex(0xB4574E), hex(0x4673AB), hex(0xAC7D2C)],
+            button: (0xB3533E, 0xA44853),
             on_button: hex(0xFFFFFF),
-            button_glow: faint(0xD31872, 0.26),
-            glow: 0.25,
+            button_shadow: faint(0x1B1C20, 0.16),
             raise: hex(0xFFFFFF),
             solid: hex(0xFFFFFF),
-            hover: faint(0x1B1740, 0.06),
-            amber_text: hex(0x8F5000),
-            pink_text: hex(0xB8135F),
-            selected: faint(0xDB2A74, 0.10),
-            code: hex(0x1B1740),
-            code_ink: hex(0xF6F5FC),
-            hot: [faint(0xFF7A5A, 0.30), faint(0xFFBE78, 0.30)],
-            cool: [faint(0x08A6DE, 0.24), faint(0x3CD2AA, 0.20)],
+            hover: faint(0x1B1C20, 0.06),
+            chosen: hex(0x2B2D33),
+            on_chosen: hex(0xFFFFFF),
+            amber_text: hex(0x7C5813),
+            link: hex(0x9A4136),
+            selected: faint(0xB4574E, 0.10),
+            code: hex(0x212328),
+            code_ink: hex(0xF1F1EE),
         }
     }
 
@@ -167,4 +169,48 @@ pub fn add_fonts(cx: &App) {
 
 pub fn ui() -> SharedString {
     UI.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How far apart two colours are, from 1 to 21, the way web pages are checked.
+    fn contrast(ink: Hsla, below: Hsla) -> f32 {
+        let light = |color: Hsla| {
+            let c: Rgba = color.into();
+            let f = |x: f32| if x <= 0.040_45 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) };
+            0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
+        };
+        let (a, b) = (light(ink), light(below));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn everything_can_be_read() {
+        for t in [Theme::dark(), Theme::light()] {
+            let on = |over: Hsla, below: Hsla| below.blend(over);
+            let pages = [t.bg, t.ground, on(t.raise, t.ground), on(t.hover, t.ground), on(t.selected, t.ground), t.solid];
+            for (name, ink) in [("ink", t.ink), ("ink2", t.ink2), ("link", t.link), ("amber", t.amber_text)] {
+                for page in pages {
+                    assert!(contrast(ink, page) >= 4.5, "{name}, dark: {}, {}", t.dark, contrast(ink, page));
+                }
+            }
+            for below in [hex(t.button.0), hex(t.button.1)] {
+                assert!(contrast(t.on_button, below) >= 4.5, "button, dark: {}, {}", t.dark, contrast(t.on_button, below));
+            }
+            assert!(contrast(t.on_chosen, t.chosen) >= 4.5 && contrast(t.code_ink, on(t.code, t.bg)) >= 4.5);
+            // Blocks, bars and ticks.
+            for mark in t.marks {
+                assert!(contrast(mark, t.bg) >= 3.0, "mark, dark: {}, {}", t.dark, contrast(mark, t.bg));
+            }
+        }
+    }
+
+    #[test]
+    fn dark_unless_someone_chose_something_else() {
+        use WindowAppearance::{Dark, Light};
+        assert!(Theme::of(Shade::default(), Light).dark && Theme::of(Shade::Dark, Light).dark && !Theme::of(Shade::Light, Dark).dark);
+        assert!(Theme::of(Shade::Computer, Dark).dark && !Theme::of(Shade::Computer, Light).dark);
+    }
 }

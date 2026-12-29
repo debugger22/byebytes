@@ -34,7 +34,7 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, look: Lo
     let base = match look {
         Look::Main => {
             let base = base.h(px(48.)).px(px(24.)).rounded(px(12.)).text_size(px(17.)).font_weight(FontWeight::BOLD);
-            if on { base.bg(t.main_button()).text_color(t.on_button).shadow(glow(t.button_glow, 30., 8.)) } else { base.bg(t.hover) }
+            if on { base.bg(t.main_button()).text_color(t.on_button).shadow(glow(t.button_shadow, 14., 4.)) } else { base.bg(t.hover) }
         }
         Look::Plain => base.h(px(40.)).px(px(16.)).rounded(px(12.)).border_1().border_color(t.free).hover(move |s| s.bg(hover)),
         Look::Solid => {
@@ -57,7 +57,7 @@ pub fn link(id: impl Into<ElementId>, label: impl Into<SharedString>, t: &Theme,
     control(id, Role::Link, label.clone(), t)
         .flex_none()
         .rounded(px(4.))
-        .text_color(t.pink_text)
+        .text_color(t.link)
         .font_weight(FontWeight::SEMIBOLD)
         .underline()
         .cursor_pointer()
@@ -157,7 +157,7 @@ pub fn segments<T: Copy + PartialEq + 'static>(
                 .text_size(px(14.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
-                .map(|d| if on { d.bg(t.ink).text_color(t.bg) } else { d.text_color(t.ink2).hover(move |s| s.bg(hover)) })
+                .map(|d| if on { d.bg(t.chosen).text_color(t.on_chosen) } else { d.text_color(t.ink2).hover(move |s| s.bg(hover)) })
                 .on_click(move |_, window, cx| pick(value, window, cx))
                 .child(SharedString::from((*name).to_owned()))
         }))
