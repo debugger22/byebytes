@@ -122,8 +122,8 @@ impl Render for Map {
                             };
                             let fade = 1.0 - t;
                             if t > 0.0 {
-                                origin = origin + point(px(26.0 * t), px(-46.0 * t * t));
-                                side = side * (1.0 - 0.35 * t);
+                                origin += point(px(26.0 * t), px(-46.0 * t * t));
+                                side *= 1.0 - 0.35 * t;
                             }
                             let block = Bounds::new(origin, size(side, side));
                             let radii = Corners::all(px(5.));
