@@ -5,6 +5,16 @@
 3. GitHub waits for that commit's tests to pass, builds for macOS, Windows and Linux, signs the macOS build, and has Apple check it.
 4. Open the draft on the [releases page](https://github.com/debugger22/byebytes/releases), read it, and publish it. Nothing is public before that.
 
+## Package managers
+
+Each run of the workflow keeps a file called `list`, with what the package managers need. Their links work only once the release is public.
+
+- **Homebrew:** copy `homebrew/Casks/byebytes.rb` to a repository called `homebrew-tap`. People install it with `brew install debugger22/tap/byebytes`.
+- **winget:** open a pull request at [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) with the three files, in `manifests/b/Byebytes/Byebytes/<version>`.
+- **Arch:** push `PKGBUILD` and `.SRCINFO` to `byebytes-bin` in the [user repository](https://aur.archlinux.org). It needs an account there.
+
+## Trying it
+
 To try the builds without releasing, start the Release workflow by hand from the Actions tab.
 
 If the macOS ARM64 test fails with "not acquired by Runner", GitHub had no Apple silicon machine free. Re-run that job, then the release if it had already given up.

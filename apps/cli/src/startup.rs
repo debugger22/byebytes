@@ -69,6 +69,20 @@ mod system {
     }
 }
 
+/// What systemd has to know. An AppImage holds all programs, so it is told which one to start.
+#[cfg(any(target_os = "linux", test))]
+fn unit(path: &str, is_app_image: bool) -> String {
+    // Systemd gives % and $ a meaning of their own.
+    let there = path.replace('%', "%%");
+    let quoted = there.replace('\\', "\\\\").replace('"', "\\\"").replace('$', "$$");
+    let which = if is_app_image { " --agent" } else { "" };
+    // Without the condition, systemd would try again every minute after Byebytes is uninstalled.
+    // Ending the agent must not end a cleanup or the window it started, hence KillMode.
+    format!(
+        "[Unit]\nDescription=Byebytes background agent\nConditionFileIsExecutable={there}\n\n[Service]\nExecStart=\"{quoted}\"{which}\nRestart=on-failure\nRestartSec=60\nKillMode=process\n\n[Install]\nWantedBy=default.target\n"
+    )
+}
+
 #[cfg(target_os = "linux")]
 mod system {
     use super::{NAME, run};
@@ -87,14 +101,7 @@ mod system {
 
     pub fn turn_on(home: &Path, program: &Path) -> Result<(), String> {
         let path = program.to_str().ok_or("the program is in a folder whose name is not valid text")?;
-        // Systemd gives % and $ a meaning of their own.
-        // Ending the agent must not end a cleanup or the window it started, hence KillMode.
-        // Without the condition, systemd would try again every minute after Byebytes is uninstalled.
-        let there = path.replace('%', "%%");
-        let path = path.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%").replace('$', "$$");
-        let text = format!(
-            "[Unit]\nDescription=Byebytes background agent\nConditionFileIsExecutable={there}\n\n[Service]\nExecStart=\"{path}\"\nRestart=on-failure\nRestartSec=60\nKillMode=process\n\n[Install]\nWantedBy=default.target\n"
-        );
+        let text = super::unit(path, bb_platform::app_image().is_some());
         let file = file(home);
         let problem = |e: std::io::Error| format!("{}: {e}", file.display());
         fs::create_dir_all(file.parent().unwrap_or(home)).map_err(problem)?;
@@ -152,4 +159,15 @@ pub fn turn_on(home: &Path, program: &Path) -> Result<(), String> {
 
 pub fn turn_off(home: &Path) -> Result<(), String> {
     system::turn_off(home)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn systemd_gets_the_path_as_it_is() {
+        let text = super::unit("/home/a b/100%/$x/byebytes-agent", false);
+        assert!(text.contains("\nConditionFileIsExecutable=/home/a b/100%%/$x/byebytes-agent\n"), "{text}");
+        assert!(text.contains("\nExecStart=\"/home/a b/100%%/$$x/byebytes-agent\"\n"), "{text}");
+        assert!(super::unit("/home/a/byebytes.AppImage", true).contains("\nExecStart=\"/home/a/byebytes.AppImage\" --agent\n"));
+    }
 }

@@ -60,7 +60,7 @@ fn start() -> Result<(), String> {
     let test_data = if cfg!(debug_assertions) { var("BYEBYTES_DATA").map(PathBuf::from) } else { None };
     let data = test_data.unwrap_or_else(|| bb_platform::data_folder(&home, &var));
     let Some(lock) = worker::only_one(&data)? else { return Ok(()) };
-    let program = std::env::current_exe().map_err(|e| e.to_string())?;
+    let program = bb_platform::app_image().map_or_else(std::env::current_exe, Ok).map_err(|e| e.to_string())?;
     let own = own::Own::new(&program);
     let (send, receive) = mpsc::channel();
     let window = window::Window::find();

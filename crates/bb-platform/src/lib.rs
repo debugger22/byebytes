@@ -6,10 +6,29 @@ mod machine;
 
 /// Where another of the Byebytes programs is, such as `byebytes-agent`.
 pub fn program(name: &str) -> io::Result<PathBuf> {
+    if let Some(image) = app_image() {
+        return Ok(image);
+    }
     let own = std::env::current_exe()?;
     // A Mac does not follow links by itself, and `byebytes` is often started through one.
     let own = if cfg!(target_os = "macos") { own.canonicalize().unwrap_or(own) } else { own };
     Ok(find_program(&own, name))
+}
+
+/// The one file all of this came in, if that is an AppImage. What is inside it can only be seen while
+/// it runs, so whatever may run longer has to be started through the file itself. Which program
+/// that starts is up to `packaging/linux/AppRun`.
+pub fn app_image() -> Option<PathBuf> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    find_app_image(&std::env::current_exe().ok()?, std::env::var_os("APPDIR"), std::env::var_os("APPIMAGE"))
+}
+
+fn find_app_image(own: &Path, folder: Option<OsString>, file: Option<OsString>) -> Option<PathBuf> {
+    let (folder, file) = (PathBuf::from(folder?), PathBuf::from(file?));
+    // A terminal that is an AppImage too passes these names on to everything it starts.
+    (folder.is_absolute() && own.starts_with(&folder) && file.is_file()).then_some(file)
 }
 
 /// They are all in one folder. Only in the Mac app, the agent has an app of its own inside the big
@@ -653,6 +672,20 @@ mod tests {
             assert_eq!(find_program(from, "byebytes"), command);
             assert_eq!(find_program(from, "byebytes-agent"), agent);
         }
+    }
+
+    #[test]
+    fn only_our_own_app_image_counts() {
+        let temp = tempfile::tempdir().unwrap();
+        let (folder, file) = (temp.path().join("mounted"), temp.path().join("byebytes.AppImage"));
+        let own = folder.join("usr/bin/byebytes");
+        let find = |own: &Path, folder: &Path| find_app_image(own, Some(folder.into()), Some(file.clone().into()));
+        assert_eq!(find(&own, &folder), None, "the file is gone");
+        std::fs::write(&file, "").unwrap();
+        assert_eq!(find(&own, &folder), Some(file.clone()));
+        assert_eq!(find(Path::new("/usr/bin/byebytes"), &folder), None, "it belongs to another program");
+        assert_eq!(find(&own, Path::new("")), None);
+        assert_eq!(find_app_image(&own, None, Some(file.into())), None);
     }
 
     #[test]

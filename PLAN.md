@@ -273,6 +273,8 @@ Signing, installers, app updates, landing page, and a beta long enough for at le
 
 **Done when:** no beta tester has lost a file they wanted, and at least 99.9% of sessions are crash-free.
 
+**So far:** the release workflow makes a `.dmg`, `.msi`, `.deb`, `.rpm` and `.AppImage`, and installs, opens and removes each one on GitHub's machines. It also writes the entries for Homebrew, winget and the Arch user repository, which are not submitted yet. `byebytes update` and the agent say when a newer version is out. Still to do: sign the Windows files, the landing page, and the beta.
+
 ## 10. Platforms and distribution
 
 | | macOS | Windows | Linux |

@@ -1,0 +1,51 @@
+# Installing, updating and removing
+
+Downloads are on the [releases page](https://github.com/debugger22/byebytes/releases). Every file was built on GitHub's machines from the code of that version, and you can check that yourself:
+
+```sh
+gh attestation verify <file> -R debugger22/byebytes
+```
+
+| | File | Notes |
+|---|---|---|
+| **macOS** 12 or newer | `macos.dmg` | Signed, and checked by Apple. For Apple silicon and Intel. Drag Byebytes to Applications before you open it |
+| **Windows** 10 or 11 | `windows-x64.msi`, `windows-arm64.msi` | Installs for you alone, without an administrator. Not signed yet, so Windows warns you: choose "More info", then "Run anyway" |
+| **Debian, Ubuntu** | `.deb` | `sudo apt install ./byebytes-….deb`. Ubuntu 22.04 or newer |
+| **Fedora, openSUSE** | `.rpm` | `sudo dnf install ./byebytes-….rpm` |
+| **Other Linux** | `.AppImage` | One file. Make it executable and open it. With arguments it is the command: `./byebytes-….AppImage scan` |
+| **Only the command line** | `linux-….tar.gz` | `byebytes` and `byebytes-agent` run on any Linux, also without a desktop |
+
+The `.zip` and `.tar.gz` files hold the same programs without an installer.
+
+## Updating
+
+Byebytes tells you when a newer version is out, in the window and in the menu of its icon. It never downloads or installs one by itself. To update, install the new version over the old one. The background agent notices, and starts again as the new version within a few minutes.
+
+New rules come only with a new version. They never clean anything by themselves until you have seen what they find.
+
+`byebytes update` looks now, and `byebytes update --daily no` stops the daily look.
+
+## What it uses the internet for
+
+- **Once a day, it asks GitHub which versions are out.** GitHub sees your internet address, as with any page you open. Nothing about your computer or your projects is sent.
+- **Waking a project** runs that project's own package manager, which downloads what the project needs. You see the commands first.
+
+There is nothing else: no account, no statistics sent home, no crash reports.
+
+## Removing
+
+First see whether anything is still on hold: `byebytes held`. Those folders stay on your disk when Byebytes is gone, in folders called `.byebytes-held`. Put them back or drop them.
+
+| | |
+|---|---|
+| **macOS** | Move the app to the Trash. The agent notices within a few minutes and no longer starts at login |
+| **Windows** | Settings, Apps, Installed apps, Byebytes. That turns the agent off as well |
+| **Linux** | `byebytes agent off`, then remove the package or the file |
+
+The history stays, in case you come back. To remove that too, delete this folder:
+
+| | |
+|---|---|
+| **macOS** | `~/Library/Application Support/Byebytes` |
+| **Windows** | `%LOCALAPPDATA%\Byebytes` |
+| **Linux** | `~/.local/share/byebytes` |

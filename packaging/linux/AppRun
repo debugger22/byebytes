@@ -1,0 +1,9 @@
+#!/bin/sh
+# What starts first in the AppImage. Without arguments it opens the window. With arguments it is
+# the `byebytes` command: ./byebytes.AppImage scan
+here=${APPDIR:-$(dirname "$(readlink -f "$0")")}
+case "${1:-}" in
+  "") exec "$here/usr/bin/byebytes-app" ;;
+  --agent) exec "$here/usr/bin/byebytes-agent" ;;
+  *) exec "$here/usr/bin/byebytes" "$@" ;;
+esac

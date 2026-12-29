@@ -100,9 +100,13 @@ It also counts honestly. Files shared with something that stays, such as hard li
 
 The [rules catalog](docs/rules-catalog.md) says what to watch out for in each place. Each rule is a [few lines of text](rules), with test folders it must match and look-alikes it must leave alone. New ones are welcome.
 
+## What it uses the internet for
+
+Once a day it asks GitHub whether a newer version is out, and tells you. It never installs one by itself, and you can [turn that off](docs/installing.md#updating). Waking a project runs that project's own package manager. There is nothing else: no account, and nothing about you or your projects is sent anywhere.
+
 ## What comes next
 
-Installers, app updates and a beta. The [plan](PLAN.md) has the details.
+The first downloads, and a beta. [Installing](docs/installing.md) says what there will be for each system, and the [plan](PLAN.md) has the details.
 
 ## Licence
 
