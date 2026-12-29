@@ -1,6 +1,7 @@
 //! Questions for Git. Every one is read-only, and any failure means "not sure".
 
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     process::Command,
     sync::OnceLock,
@@ -65,7 +66,14 @@ pub fn run(repo: &Path, args: &[&str], paths: &[&Path], input: Option<Vec<u8>>) 
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("LC_ALL", "C")
-        .args(["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "core.quotePath=false"])
+        .args(["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "core.quotePath=false", "-c", "status.submoduleSummary=false"])
+        // A repo's hooks are programs of its own. No file can be inside Git's own program, so none is found.
+        .arg("-c")
+        .arg({
+            let mut hooks = std::ffi::OsString::from("core.hooksPath=");
+            hooks.push(program()?);
+            hooks
+        })
         .arg("-C")
         .arg(repo)
         .args(args);
@@ -74,6 +82,48 @@ pub fn run(repo: &Path, args: &[&str], paths: &[&Path], input: Option<Vec<u8>>) 
         command.env("GIT_LITERAL_PATHSPECS", "1").arg("--").args(paths);
     }
     bb_platform::run(&mut command, input, LIMIT)
+}
+
+/// Whether asking this checkout for its status could start a program that the repo itself names.
+/// `None` when Git cannot say, which is no better.
+///
+/// To see whether a file changed, Git runs the filters set for it. Filters in a person's own settings,
+/// such as Git LFS, are theirs. One in the repo's settings came with the repo, and a repo can come
+/// from anywhere: an archive someone unpacked is enough.
+pub fn names_programs(checkout: &Path) -> Option<bool> {
+    let asked = run(checkout, &["config", "--show-scope", "--includes", "-z", "--get-regexp", r"^filter\..*\.(clean|smudge|process)$"], &[], None)?;
+    match asked {
+        // Each setting comes as where it is from, then its name and value.
+        (0, out) => Some(out.split(|b| *b == 0).step_by(2).any(|scope| !matches!(scope, b"system" | b"global" | b"command" | b""))),
+        (1, _) => Some(false),
+        _ => None,
+    }
+}
+
+/// Git's list of the files in a checkout, with how each is marked. `Err` says whether the checkout
+/// has submodules, which is a reason of its own.
+///
+/// This comes before any question about status, because status goes into submodules, and each of
+/// those has settings of its own.
+pub fn files(checkout: &Path) -> Result<Vec<(u8, PathBuf)>, bool> {
+    let Some((0, out)) = run(checkout, &["ls-files", "-v", "-s", "-z"], &[], None) else { return Err(false) };
+    let mut files = vec![];
+    for entry in out.split(|b| *b == 0).filter(|e| !e.is_empty()) {
+        // `H 100644 <id> 0<tab>name`
+        let (Some(mark), Some(rest)) = (entry.first(), entry.get(2..)) else { return Err(false) };
+        let Some(tab) = rest.iter().position(|b| *b == b'\t') else { return Err(false) };
+        let (about, name) = rest.split_at(tab);
+        if about.starts_with(b"160000 ") {
+            return Err(true);
+        }
+        files.push((*mark, from_git(name.get(1..).unwrap_or_default())));
+    }
+    Ok(files)
+}
+
+/// Whether a checkout can be asked for its status without starting anything the repo names.
+pub fn is_tame(checkout: &Path) -> bool {
+    names_programs(checkout) == Some(false) && files(checkout).is_ok()
 }
 
 /// A path the way Git writes it: from the repo's folder, with forward slashes.
@@ -111,7 +161,7 @@ fn ask(repo: &Path, folders: &[&Path]) -> Vec<Ignored> {
     if known.is_empty() {
         return vec![Ignored::Unknown; folders.len()];
     }
-    let hits: Vec<Vec<u8>> = match run(repo, &["check-ignore", "-z", "--stdin"], &[], Some(input)) {
+    let hits: HashSet<Vec<u8>> = match run(repo, &["check-ignore", "-z", "--stdin"], &[], Some(input)) {
         Some((0 | 1, out)) => out.split(|b| *b == 0).map(<[u8]>::to_vec).collect(),
         // One path Git dislikes fails the whole list, so ask about each by itself.
         _ if folders.len() > 1 => return folders.iter().map(|f| ask(repo, &[f]).pop().unwrap_or(Ignored::Unknown)).collect(),

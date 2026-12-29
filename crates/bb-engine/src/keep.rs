@@ -6,8 +6,9 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-/// An empty file with this name keeps the folder it is in, for everyone who has the project.
-pub const KEEP_FILE: &str = ".byebyteskeep";
+/// An empty file with this name keeps the folder it is in, for everyone who has the project. One that
+/// is deeper inside something is found when that is measured, and keeps it as a whole.
+pub const KEEP_FILE: &str = bb_scan::KEEP_FILE;
 
 /// Read what a person typed: a folder such as `~/code/app`, or a pattern where `*` stands for any
 /// name and `**` for any folders.
@@ -127,35 +128,36 @@ impl Pattern {
     fn matches(&self, path: &Path) -> bool {
         self.follow(path).is_none()
     }
-
-    /// The first thing inside a folder that matches.
-    fn inside(&self, folder: &Path) -> io::Result<Option<PathBuf>> {
-        let Some(at) = self.follow(folder) else { return Ok(Some(folder.to_owned())) };
-        let mut todo = vec![(folder.to_owned(), at)];
-        while let Some((folder, at)) = todo.pop() {
-            for entry in fs::read_dir(&folder)? {
-                let entry = entry?;
-                let next = self.step(&at, &entry.file_name().to_string_lossy());
-                if Self::done(&next) {
-                    return Ok(Some(entry.path()));
-                }
-                if next.contains(&true) && entry.file_type()?.is_dir() {
-                    todo.push((entry.path(), next));
-                }
-            }
-        }
-        Ok(None)
-    }
 }
 
 /// Something inside a folder that a pattern keeps, such as `**/*.sqlite`. The folder can only go as
 /// a whole, so it then has to stay.
 pub fn inside(keeps: &[Kept], folder: &Path) -> io::Result<Option<PathBuf>> {
-    for kept in keeps {
-        if let Keep::Pattern(text) = &kept.keep
-            && let Some(found) = Pattern::new(text).inside(folder)?
-        {
-            return Ok(Some(found));
+    let patterns: Vec<Pattern> = keeps.iter().filter_map(|k| if let Keep::Pattern(text) = &k.keep { Some(Pattern::new(text)) } else { None }).collect();
+    let mut start = vec![];
+    for pattern in &patterns {
+        match pattern.follow(folder) {
+            Some(at) => start.push(at),
+            None => return Ok(Some(folder.to_owned())),
+        }
+    }
+    if patterns.is_empty() {
+        return Ok(None);
+    }
+    // One walk for all patterns, however many there are: the folder can hold a million files.
+    let mut todo = vec![(folder.to_owned(), start)];
+    while let Some((folder, at)) = todo.pop() {
+        for entry in fs::read_dir(&folder)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let next: Vec<Vec<bool>> = patterns.iter().zip(&at).map(|(pattern, at)| pattern.step(at, &name)).collect();
+            if next.iter().any(|at| Pattern::done(at)) {
+                return Ok(Some(entry.path()));
+            }
+            if next.iter().any(|at| at.contains(&true)) && entry.file_type()?.is_dir() {
+                todo.push((entry.path(), next));
+            }
         }
     }
     Ok(None)

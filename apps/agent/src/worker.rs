@@ -63,6 +63,8 @@ pub struct Worker {
     window: Option<Window>,
     send: Sender<Event>,
     running: Option<Job>,
+    /// The offer someone agreed to while something else ran. It is cleaned next.
+    asked: Option<i64>,
     /// What one click could remove, from the last scan, and which scan that was.
     sure: (i64, Vec<Found>),
     /// The last sample that was written down.
@@ -81,7 +83,7 @@ impl Worker {
     pub fn new(home: &Path, data: &Path, window: Option<Window>, send: Sender<Event>) -> Result<Self, String> {
         let store = Store::open(&data.join("history.db")).map_err(|e| e.to_string())?;
         let program = bb_platform::program("byebytes").map_err(|e| e.to_string())?;
-        Ok(Self { store, home: home.into(), data: data.into(), program, window, send, running: None, sure: (0, vec![]), sample: (0, 0) })
+        Ok(Self { store, home: home.into(), data: data.into(), program, window, send, running: None, asked: None, sure: (0, vec![]), sample: (0, 0) })
     }
 
     /// Only comes back when the agent has to stop.
@@ -217,25 +219,42 @@ impl Worker {
             Event::Disk => {}
             Event::Update => self.store.newer_than(OWN)?.iter().for_each(|v| open_page(&bb_store::page(v))),
             Event::Scan if self.running.is_none() => self.start(Job::Scan)?,
-            Event::Clean if self.running.is_none() => {
+            Event::Scan => {}
+            // Someone asked for this, so it happens: now, or as soon as the scan or the cleanup that
+            // runs is over. Dropping it would leave a click without an answer.
+            Event::Clean if self.asked.is_none() => {
                 let alert = self.store.add_alert(now(), AlertKind::Asked, &self.sure.1)?;
                 self.store.answer_alert(alert.id, "clean")?;
-                self.start(Job::Offer(alert.id))?;
+                self.clean_when_free(alert.id)?;
             }
+            Event::Clean => {}
             Event::Answer { alert, answer } => {
                 if let Some(alert) = alert {
                     self.store.answer_alert(alert, answer.name())?;
                 }
                 match (answer, alert) {
-                    (Answer::Clean, Some(alert)) if self.running.is_none() => self.start(Job::Offer(alert))?,
+                    (Answer::Clean, Some(alert)) => self.clean_when_free(alert)?,
                     (Answer::Look, _) => self.window.iter().for_each(Window::open),
                     _ => {}
                 }
             }
-            Event::Scan | Event::Clean => {}
-            Event::Done { job, result } => self.done(job, result)?,
+            Event::Done { job, result } => {
+                self.done(job, result)?;
+                if let Some(alert) = self.asked.take() {
+                    self.start(Job::Offer(alert))?;
+                }
+            }
         }
         Ok(())
+    }
+
+    /// Clean what an offer named, once nothing else runs.
+    fn clean_when_free(&mut self, alert: i64) -> bb_store::Result<()> {
+        if self.running.is_some() {
+            self.asked = Some(alert);
+            return Ok(());
+        }
+        self.start(Job::Offer(alert))
     }
 
     fn start(&mut self, job: Job) -> bb_store::Result<()> {

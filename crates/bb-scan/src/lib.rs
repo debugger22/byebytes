@@ -10,7 +10,7 @@ mod worktree;
 use bb_rules::{Group, Rule, RuleSet, Setting, WithoutGit};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU8, AtomicU64, Ordering},
@@ -18,9 +18,12 @@ use std::{
 };
 
 pub use docker::DockerItem;
-pub use git::{from_git, run as git};
+pub use git::{from_git, is_tame, run as git};
 pub use measure::{Part, parts};
 pub use worktree::{HOLDING_FOLDER, Reason, Worktree, own_git_folder};
+
+/// An empty file with this name keeps the folder it is in, for everyone who has the project.
+pub const KEEP_FILE: &str = ".byebyteskeep";
 
 /// Space on the disk, in bytes.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -227,14 +230,22 @@ impl<'a> Scanner<'a> {
         clock.now(Step::Measuring);
         let measured = measure::all(&targets, progress);
         let mut measured = measured.into_iter();
+        let by_id: HashMap<&str, &Rule> = self.rules.rules().iter().map(|r| (r.id.as_str(), r)).collect();
+        let mut stays = HashSet::new();
         for (item, m) in items.iter_mut().zip(measured.by_ref()) {
             item.size = m.size;
-            let rule = self.rules.rules().iter().find(|r| r.id == item.rule);
+            let rule = by_id.get(item.rule.as_str());
             if m.has_repo && item.group != Group::Report && rule.is_some_and(|r| !r.repos_inside && !r.folder.is_empty()) {
                 item.group = Group::Look;
                 item.notes.push("There is a Git repo inside it, which may hold work".into());
             }
+            // The last look before a cleanup would refuse it every time. So it is not offered at all.
+            if let Some(why) = m.stays_because().filter(|_| item.group != Group::Report) {
+                report.left_alone.push(LeftAlone { path: item.path.clone(), looked_like: item.name.clone(), reason: format!("It {why}") });
+                stays.insert(item.path.clone());
+            }
         }
+        items.retain(|i| !stays.contains(&i.path));
         for (tree, m) in report.worktrees.iter_mut().filter(|w| !w.missing).zip(measured) {
             tree.size = m.size;
         }
@@ -323,7 +334,7 @@ impl<'a> Scanner<'a> {
             return Err("is no longer there".into());
         }
         let rule = self.rules.rules().iter().find(|r| r.id == item.rule).ok_or("has no rule any more")?;
-        let verdict = self.explain(&item.path).into_iter().find(|v| v.rule == item.rule).ok_or("no longer matches its rule")?;
+        let verdict = self.explain_with(&item.path, Some(&item.rule)).pop().ok_or("no longer matches its rule")?;
         if !verdict.matches {
             return Err(format!("no longer matches its rule. {}", verdict.failed.join(". ")));
         }
@@ -406,11 +417,12 @@ impl<'a> Scanner<'a> {
 
     fn measure_one(&self, path: &Path) -> Result<measure::Measured, String> {
         let measured = measure::all(&[path], &Progress::default()).pop().ok_or("could not be measured")?;
-        if measured.has_other_disk {
-            return Err("has another disk connected inside it".into());
+        if let Some(why) = measured.stays_because() {
+            return Err(why.into());
         }
-        if measured.size.unreadable > 0 {
-            return Err("has something inside that could not be opened".into());
+        // A folder of the same disk can be connected a second time, and deleting would go through it.
+        if bb_platform::has_mount_inside(path) != Some(false) {
+            return Err("has another disk connected inside it".into());
         }
         Ok(measured)
     }
@@ -480,13 +492,18 @@ impl<'a> Scanner<'a> {
 
     /// What every rule with a matching name or place says about one folder, and why.
     pub fn explain(&self, path: &Path) -> Vec<Verdict> {
+        self.explain_with(path, None)
+    }
+
+    /// The same, for one rule alone when `only` names it.
+    fn explain_with(&self, path: &Path, only: Option<&str>) -> Vec<Verdict> {
         let Some(path) = real_path(path) else { return vec![] };
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
         let repo = path.parent().and_then(|p| p.ancestors().find(|a| a.join(".git").exists()));
         let ignored = repo.map(|r| git::ignored(r, &[&path]).pop().unwrap_or(git::Ignored::Unknown));
         let blocked = bb_rules::off_limits(&path, &self.home);
         let mut verdicts = vec![];
-        for rule in self.rules.rules() {
+        for rule in self.rules.rules().iter().filter(|r| only.is_none_or(|id| r.id == id)) {
             let by_name = rule.folder.iter().any(|f| f == name);
             if !by_name && !self.places(rule).contains(&path) {
                 continue;

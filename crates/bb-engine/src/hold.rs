@@ -64,7 +64,8 @@ pub fn unlock(repo: &Path, place: &Path) {
 /// Nothing changed or was added since it was checked.
 pub fn is_clean(place: &Path) -> bool {
     let args = ["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"];
-    matches!(bb_scan::git(place, &args, &[], None), Some((0, out)) if out.is_empty())
+    // Status can start programs that a repo names, so ask only one that names none.
+    bb_scan::is_tame(place) && matches!(bb_scan::git(place, &args, &[], None), Some((0, out)) if out.is_empty())
 }
 
 /// Remove a worktree the way Git wants, so no record of it is left behind.

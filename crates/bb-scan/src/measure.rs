@@ -19,6 +19,21 @@ pub struct Measured {
     pub has_repo: bool,
     /// Another disk is connected somewhere inside.
     pub has_other_disk: bool,
+    /// Someone put a file inside that says to keep the folder it is in.
+    pub has_keep_file: bool,
+}
+
+impl Measured {
+    /// Why this can never be removed, whatever a person ticks. In words that follow "it".
+    pub fn stays_because(&self) -> Option<&'static str> {
+        if self.has_other_disk {
+            return Some("has another disk connected inside it");
+        }
+        if self.size.unreadable > 0 {
+            return Some("has something inside that could not be opened");
+        }
+        self.has_keep_file.then_some("has a .byebyteskeep file inside, which keeps it")
+    }
 }
 
 struct Linked {
@@ -37,6 +52,7 @@ struct Total {
     unreadable: AtomicU64,
     has_repo: AtomicBool,
     has_other_disk: AtomicBool,
+    has_keep_file: AtomicBool,
     linked: Mutex<HashMap<FileId, Linked>>,
 }
 
@@ -113,6 +129,9 @@ fn visit<'s>(scope: &Scope<'s>, folder: PathBuf, device: u64, shares: bool, tota
         if entry.name == ".git" {
             total.has_repo.store(true, Relaxed);
         }
+        if entry.name == crate::KEEP_FILE {
+            total.has_keep_file.store(true, Relaxed);
+        }
         if entry.is_folder {
             let path = folder.join(&entry.name);
             if !entry.placeholder && !separate.contains(path.as_path()) {
@@ -162,6 +181,7 @@ fn finish(total: Total) -> Measured {
         size: Size { files: total.files.into_inner(), used, frees, changed, unreadable: total.unreadable.into_inner() },
         has_repo: total.has_repo.into_inner(),
         has_other_disk: total.has_other_disk.into_inner(),
+        has_keep_file: total.has_keep_file.into_inner(),
     }
 }
 

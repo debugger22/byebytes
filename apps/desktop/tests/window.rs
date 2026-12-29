@@ -695,6 +695,35 @@ impl Screen<'_> {
     }
 }
 
+/// The rows on the screen and the scan they came from change at the same moment. A click right after
+/// a new scan arrives must take what is ticked, and not whatever is at the same place in the new scan.
+#[gpui::test]
+fn a_new_scan_never_changes_what_a_click_takes(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let env = common::made_up_computer(temp.path(), false);
+    let mut screen = Screen::open(env, cx);
+    let ticked = |s: &Shell| s.model.rows.iter().filter(|r| r.ticked).map(|r| r.path.clone()).collect::<Vec<_>>();
+    let going = |s: &Shell| s.model.going().0.into_iter().map(|i| i.path).chain(s.model.going().1.into_iter().map(|w| w.path)).collect::<Vec<_>>();
+    let before = screen.shell.read_with(screen.cx, |s, _| (ticked(s), going(s)));
+    assert!(!before.0.is_empty());
+    assert_eq!(before.0, before.1);
+    // The same folders in another order, as after their sizes changed.
+    screen.shell.update(screen.cx, |s, cx| {
+        let mut report = (*s.model.report).clone();
+        report.items.reverse();
+        s.new_report(report, cx);
+        assert_eq!((ticked(s), going(s)), before, "before the new rows are ready");
+    });
+    screen.settle();
+    let after = screen.shell.read_with(screen.cx, |s, _| (ticked(s), going(s)));
+    assert_eq!(after.0, after.1);
+    let sorted = |mut paths: Vec<std::path::PathBuf>| {
+        paths.sort();
+        paths
+    };
+    assert_eq!(sorted(after.0), sorted(before.0), "the same folders stay ticked");
+}
+
 #[gpui::test]
 fn a_real_cleanup_takes_only_what_was_ticked(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
@@ -732,7 +761,11 @@ fn a_real_cleanup_takes_only_what_was_ticked(cx: &mut TestAppContext) {
     assert_eq!(env.store().unwrap().totals().unwrap().removed, 1);
     // Look again, and only the one that was left is there.
     screen.use_control("Look again");
+    // The scan shows at once, and says what came of it when it is over.
+    assert!(screen.shell.read_with(screen.cx, |s, _| s.looking.is_some()));
+    screen.must_say("Stop");
     screen.wait("the second look", |s| s.looking.is_none() && matches!(s.phase, Phase::Ready));
+    assert_eq!(screen.shell.read_with(screen.cx, |s, _| s.said.clone()).as_deref(), Some("Looked again, and nothing changed"));
     screen.settle();
     assert_eq!(screen.shell.read_with(screen.cx, |s, _| s.model.rows.iter().map(|r| r.path.clone()).collect::<Vec<_>>()), [left]);
 }

@@ -180,6 +180,22 @@ fn commits_are_elsewhere(path: &Path) -> bool {
 }
 
 fn check_files(path: &Path, main: &Path, items: &HashSet<PathBuf>, tree: &mut Worktree) {
+    // Status runs the filters a repo names for its files, and goes into submodules. So first make sure
+    // there are none of either. Neither question starts anything.
+    if git::names_programs(path) != Some(false) {
+        tree.reasons.push(Reason::Unsure);
+        return;
+    }
+    let files = match git::files(path) {
+        Ok(files) => files,
+        Err(has_submodules) => {
+            let reason = if has_submodules { Reason::Submodules } else { Reason::Unsure };
+            if !tree.reasons.contains(&reason) {
+                tree.reasons.push(reason);
+            }
+            return;
+        }
+    };
     let args = ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none", "--no-renames"];
     let Some((0, out)) = git::run(path, &args, &[], None) else {
         tree.reasons.push(Reason::Unsure);
@@ -197,14 +213,8 @@ fn check_files(path: &Path, main: &Path, items: &HashSet<PathBuf>, tree: &mut Wo
         note(tree, reason, &inside);
     }
     // Files marked "assume unchanged" or "skip" can hide edits from the check above.
-    let Some((0, out)) = git::run(path, &["ls-files", "-v", "-z"], &[], None) else {
-        tree.reasons.push(Reason::Unsure);
-        return;
-    };
-    for entry in out.split(|b| *b == 0) {
-        let (Some(mark), Some(name)) = (entry.first(), entry.get(2..)) else { continue };
-        let inside = git::from_git(name);
-        if (mark.is_ascii_lowercase() || *mark == b'S') && path.join(&inside).symlink_metadata().is_ok() {
+    for (mark, inside) in files {
+        if (mark.is_ascii_lowercase() || mark == b'S') && path.join(&inside).symlink_metadata().is_ok() {
             note(tree, Reason::HiddenChanges, &inside);
         }
     }

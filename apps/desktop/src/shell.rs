@@ -258,6 +258,10 @@ pub struct Shell {
     pub loaded: bool,
     pub phase: Phase,
     pub looking: Option<Looking>,
+    /// A scan that came in, until the rows made from it are ready to show.
+    newest: Option<Arc<Report>>,
+    /// How many times the rows were worked out again. Only the last one counts.
+    builds: u64,
     /// What the last scan came to, said for a moment after it ends.
     pub said: Option<SharedString>,
     /// What someone asked for that takes a moment, so its button can say so and nobody asks twice.
@@ -389,6 +393,8 @@ impl Shell {
             loaded: false,
             phase: Phase::Ready,
             looking: None,
+            newest: None,
+            builds: 0,
             said: None,
             pending: None,
             job: None,
@@ -668,7 +674,10 @@ impl Shell {
 
     /// Work out everything again after a wish changed, away from the drawing.
     pub fn wishes_changed(&mut self, keep_ticks: bool, cx: &mut Context<Self>) {
-        let (env, report) = (self.env.clone(), self.model.report.clone());
+        // From the newest scan, which may not be on the screen yet.
+        let (env, report) = (self.env.clone(), self.newest.clone().unwrap_or_else(|| self.model.report.clone()));
+        self.builds += 1;
+        let build = self.builds;
         let work = cx.background_executor().spawn(async move {
             let known = Known::read(&env)?;
             let model = Model::new(report, &env.rules, &known.wishes(), &env.home);
@@ -677,6 +686,10 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let done = work.await;
             let _ = this.update(cx, |this, cx| {
+                // A later one is on its way, and knows more.
+                if this.builds != build {
+                    return;
+                }
                 match done {
                     Ok((known, mut model)) => {
                         this.known = known;
@@ -684,6 +697,7 @@ impl Shell {
                             model.keep_ticks(&this.model);
                         }
                         model.set_fate(&this.fates);
+                        this.newest = None;
                         this.set_model(model, cx);
                     }
                     Err(e) => this.problem = Some(e),
@@ -706,11 +720,14 @@ impl Shell {
     pub fn change_settings(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
         let mut settings = self.known.settings.clone();
         change(&mut settings);
+        // Only a new schedule tells the agent to wait for the next time. Anything else, such as which
+        // messages to show, must not make it skip a cleanup that is due.
+        let is_new_schedule = (settings.clean, settings.hour) != (self.known.settings.clean, self.known.settings.hour);
         self.known.settings = settings.clone();
         self.change(
             move |store| {
                 store.save_settings(&settings)?;
-                store.set_mark("settings", now())
+                if is_new_schedule { store.set_mark("settings", now()) } else { Ok(()) }
             },
             true,
             cx,
@@ -949,7 +966,11 @@ impl Shell {
                 if let Phase::Cleaning(done) = std::mem::take(&mut self.phase) {
                     self.phase = Phase::Done(done);
                     self.disk = bb_platform::free_space(&self.env.home).unwrap_or(self.disk);
-                    (self.stats, self.answer) = (None, None);
+                    self.answer = None;
+                    self.forget_stats(cx);
+                    if self.page == Page::Stats {
+                        self.ask_history(cx);
+                    }
                     self.wishes_changed(true, cx);
                 }
                 if let Err(e) = result {
@@ -975,12 +996,14 @@ impl Shell {
         }
     }
 
-    fn new_report(&mut self, report: Report, cx: &mut Context<Self>) {
+    /// A scan came in. Public so that a test can hand one over without running the program.
+    #[doc(hidden)]
+    pub fn new_report(&mut self, report: Report, cx: &mut Context<Self>) {
         self.list.measured.invalidate_all();
         // Someone who asked to look again wants to know what came of it, also when that is nothing.
         if self.scanned.is_some() {
             let all = |r: &Report| r.items.iter().map(|i| i.size.frees).chain(r.worktrees.iter().filter(|w| w.finished).map(|w| w.size.frees)).sum::<u64>();
-            let (before, after) = (all(&self.model.report), all(&report));
+            let (before, after) = (all(self.newest.as_deref().unwrap_or(&self.model.report)), all(&report));
             let says = match after.abs_diff(before) {
                 change if change < NOTHING_NEW => "Looked again, and nothing changed".into(),
                 change if after > before => format!("Looked again, and found {} more", crate::words::size(change)),
@@ -988,14 +1011,25 @@ impl Shell {
             };
             self.say(says, cx);
         }
-        self.model.report = Arc::new(report);
+        // The rows on the screen say where they are in the scan they came from. So the new scan waits
+        // here until its own rows are ready, and both change at once. Swapping only the scan would let a
+        // click in between pick other folders than the ones that are ticked.
+        self.newest = Some(Arc::new(report));
         self.fates.clear();
         self.phase = Phase::Ready;
         self.scanned = Some(now());
         self.disk = bb_platform::free_space(&self.env.home).unwrap_or(self.disk);
-        self.stats = None;
+        self.forget_stats(cx);
         let first = self.model.rows.is_empty();
         self.wishes_changed(!first, cx);
+    }
+
+    /// The numbers from the history are out of date. Read them again if someone is looking at them.
+    fn forget_stats(&mut self, cx: &mut Context<Self>) {
+        self.stats = None;
+        if matches!(self.page, Page::Stats | Page::Schedule) {
+            self.read_stats(cx);
+        }
     }
 
     /// Put something on hold back, or delete it now.
@@ -1017,7 +1051,7 @@ impl Shell {
                 this.pending = None;
                 this.problem = done.err();
                 this.disk = bb_platform::free_space(&this.env.home).unwrap_or(this.disk);
-                this.stats = None;
+                this.forget_stats(cx);
                 if put_back {
                     // It is there again, so the last scan is out of date.
                     this.look(cx);

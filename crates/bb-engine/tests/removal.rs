@@ -602,3 +602,48 @@ fn random_folders_lose_nothing_outside_the_plan() {
         }
     }
 }
+
+/// A folder can only go as a whole. So one with a keep file somewhere inside, or with something that
+/// cannot be opened, is not offered, and a list made earlier that names it is refused.
+#[test]
+fn what_cannot_go_as_a_whole_is_not_offered() {
+    let s = Setup::new();
+    let (app, other, third) = (s.project("app"), s.project("other"), s.project("third"));
+    let mut engine = s.engine();
+    let old_plan = s.plan(&engine, &s.choice());
+    assert_eq!(old_plan.entries.len(), 3);
+
+    let marker = app.join("target/debug/signed").join(bb_engine::KEEP_FILE);
+    write(&marker, "");
+    let locked = third.join("target/debug/locked");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::create_dir_all(&locked).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    age(&app.join("target"), 5);
+    let is_root = cfg!(unix) && fs::read_dir(&locked).is_ok();
+
+    let report = s.scan();
+    let why = |path: &Path| report.left_alone.iter().find(|l| l.path == path).map(|l| l.reason.as_str());
+    assert_eq!(why(&app.join("target")), Some("It has a .byebyteskeep file inside, which keeps it"));
+    assert!(report.items.iter().any(|i| i.path == other.join("target")));
+    assert!(!report.items.iter().any(|i| i.path == app.join("target")));
+    if cfg!(unix) && !is_root {
+        assert_eq!(why(&third.join("target")), Some("It has something inside that could not be opened"));
+        assert_eq!(report.items.len(), 1);
+    }
+
+    for (path, outcome) in s.run(&mut engine, &old_plan) {
+        if path.starts_with(&app) {
+            assert_eq!(skipped(&outcome), "has a .byebyteskeep file inside, which keeps it");
+        }
+    }
+    assert!(marker.exists() && !other.join("target").exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+}

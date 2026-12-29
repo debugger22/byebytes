@@ -390,6 +390,56 @@ mod bulk {
     }
 }
 
+/// Whether something is connected somewhere inside a folder, such as another disk, or a folder of the
+/// same disk a second time. `None` when the system cannot say.
+///
+/// Comparing disks does not find the second kind: on Linux, `mount --bind` shows a folder in two
+/// places on one disk, and deleting through one of them empties the other.
+pub fn has_mount_inside(folder: &Path) -> Option<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        match std::fs::read("/proc/self/mountinfo") {
+            Ok(text) => Some(mount_points(&text).iter().any(|at| at != folder && at.starts_with(folder))),
+            // Without `/proc` there is nothing to read, as in some containers. Other disks are still found.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Some(false),
+            Err(_) => None,
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = folder;
+        Some(false)
+    }
+}
+
+/// Where things are connected, from Linux's own list. Each line has the place as its fifth word, with
+/// spaces and the like written as a backslash and three digits.
+#[cfg(any(target_os = "linux", test))]
+fn mount_points(list: &[u8]) -> Vec<PathBuf> {
+    let place = |line: &[u8]| {
+        let word = line.split(|b| *b == b' ').nth(4)?;
+        let (mut name, mut rest) = (Vec::with_capacity(word.len()), word);
+        while let Some((first, after)) = rest.split_first() {
+            let code = after.get(..3).and_then(|d| std::str::from_utf8(d).ok()).and_then(|d| u8::from_str_radix(d, 8).ok());
+            match code {
+                Some(byte) if *first == b'\\' => {
+                    name.push(byte);
+                    rest = after.get(3..).unwrap_or_default();
+                }
+                _ => {
+                    name.push(*first);
+                    rest = after;
+                }
+            }
+        }
+        #[cfg(unix)]
+        return Some(PathBuf::from(<OsString as std::os::unix::ffi::OsStringExt>::from_vec(name)));
+        #[cfg(not(unix))]
+        Some(PathBuf::from(String::from_utf8_lossy(&name).into_owned()))
+    };
+    list.split(|b| *b == b'\n').filter_map(place).collect()
+}
+
 /// Free and total space on the disk that holds `path`, in bytes.
 pub fn free_space(path: &Path) -> Option<(u64, u64)> {
     #[cfg(unix)]
@@ -850,6 +900,20 @@ mod tests {
         assert_eq!(found.len(), 2);
         assert!(found.iter().all(|e| e.used >= 100_000 && e.links.is_some_and(|(_, n)| n == 2)), "{found:?}");
         assert_eq!(found[0].links, found[1].links);
+    }
+
+    #[test]
+    fn mounted_places_are_read_from_the_list() {
+        let list = b"36 35 98:0 /mnt1 /mnt2 rw,noatime master:1 - ext3 /dev/root rw\n\
+                     41 36 8:1 /photos /home/me/code/app/target/my\\040data rw - ext4 /dev/sda1 rw\n\
+                     broken line\n";
+        assert_eq!(mount_points(list), [PathBuf::from("/mnt2"), PathBuf::from("/home/me/code/app/target/my data")]);
+        // Nothing is connected inside a folder that was just made.
+        let temp = tempfile::tempdir().unwrap();
+        assert_eq!(has_mount_inside(temp.path()), Some(false));
+        if cfg!(target_os = "linux") {
+            assert_eq!(has_mount_inside(Path::new("/")), Some(true));
+        }
     }
 
     #[test]

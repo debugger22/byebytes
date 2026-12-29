@@ -460,6 +460,10 @@ impl Engine {
             return Err(Error::Refused(format!("{} is not in a holding folder", place.display())));
         }
         self.stay_inside(place)?;
+        // Deleting would go through anything connected in there, and empty it.
+        if bb_platform::has_mount_inside(place) != Some(false) {
+            return Err(Error::Refused("has another disk connected inside it".into()));
+        }
         self.store.set_state(removal.id, State::Removing, None)?;
         stop_at("removing");
         let done = match &removal.what.repo {
@@ -575,6 +579,11 @@ impl Engine {
         match removal.state {
             State::Moving if is_at(place) => {
                 self.settle(removal)?;
+            }
+            // Something else is in its holding place, and could not be moved back at the time. It must
+            // not be forgotten there, so this stays written down with where it is.
+            State::Moving if place.symlink_metadata().is_ok() => {
+                return Err(Error::Refused(format!("another folder was moved to {} by mistake and is still there", place.display())));
             }
             State::Moving => {
                 files::remove_empty_parent(place);

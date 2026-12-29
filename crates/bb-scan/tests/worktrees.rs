@@ -179,3 +179,62 @@ fn looking_changes_nothing_and_starts_nothing() {
     assert_eq!(before, (index(&s.main.join(".git/index")), index(&own.join("index"))));
     assert_eq!(modified, fs::metadata(own.join("index")).unwrap().modified().unwrap());
 }
+
+#[cfg(unix)]
+fn trap(s: &Setup) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let trap = s.base.join("trap.sh");
+    fs::write(&trap, format!("#!/bin/sh\ntouch '{}'\ncat\n", s.base.join("sprung").display())).unwrap();
+    fs::set_permissions(&trap, fs::Permissions::from_mode(0o755)).unwrap();
+    trap.to_str().unwrap().to_owned()
+}
+
+/// To see whether a file changed, Git runs the filter its repo names for it. A repo can come from
+/// anywhere, so one that names a filter is not asked, and counts as not finished.
+#[cfg(unix)]
+#[test]
+fn a_filter_of_the_repo_is_never_run() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Setup::new();
+    let t = s.tree("filtered");
+    s.tree("beside");
+    let trap = trap(&s);
+    git(&s.main, &["config", "filter.trap.clean", &trap]);
+    git(&s.main, &["config", "filter.trap.process", &trap]);
+    fs::write(t.join(".gitattributes"), "* filter=trap\n").unwrap();
+    fs::write(t.join("file"), "two\n").unwrap();
+    // A hook is a program of the repo too.
+    for hook in ["post-index-change", "reference-transaction", "post-checkout"] {
+        let path = s.main.join(".git/hooks").join(hook);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::copy(&trap, &path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let all = s.scan();
+    assert!(!s.base.join("sprung").exists(), "the scan started a program that the repo names");
+    expect(find(&all, "filtered"), &[Reason::Unsure]);
+    // The settings are the repo's, so they count for every worktree of it.
+    expect(find(&all, "beside"), &[Reason::Unsure]);
+}
+
+/// Status goes into submodules, and each has settings of its own. So a worktree with one is not asked.
+#[cfg(unix)]
+#[test]
+fn a_repo_inside_a_worktree_is_never_asked() {
+    let s = Setup::new();
+    let t = s.tree("nested");
+    let inner = t.join("inner");
+    fs::create_dir(&inner).unwrap();
+    git(&inner, &["init", "-q", "-b", "main"]);
+    fs::write(inner.join("file"), "one\n").unwrap();
+    git(&inner, &["add", "."]);
+    git(&inner, &["commit", "-qm", "first"]);
+    git(&t, &["add", "inner"]);
+    git(&t, &["commit", "-qm", "with a repo inside"]);
+    git(&inner, &["config", "filter.trap.clean", &trap(&s)]);
+    fs::write(inner.join(".gitattributes"), "* filter=trap\n").unwrap();
+    fs::write(inner.join("file"), "two\n").unwrap();
+    let all = s.scan();
+    assert!(!s.base.join("sprung").exists(), "the scan started a program that a repo inside names");
+    expect(find(&all, "nested"), &[Reason::Submodules]);
+}
