@@ -38,10 +38,28 @@ jobs:
             exit 1
           fi
 
+  # Every commit on master is already tested on six systems. This waits for that result instead of
+  # running it all again, and refuses to release a commit that did not pass.
   tests:
-    name: Tests
+    name: Check that the tests passed
     needs: version
-    uses: ./.github/workflows/ci.yml
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      actions: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          while true; do
+            result=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch master --event push --commit "$GITHUB_SHA" --limit 1 --json status,conclusion --jq '.[0] | "\(.status) \(.conclusion)"')
+            echo "Tests for $GITHUB_SHA: ${result:-not started}"
+            case "$result" in
+              "completed success") exit 0 ;;
+              completed*) echo "::error::The tests for this commit did not pass. Fix or re-run them, then re-run this job."; exit 1 ;;
+            esac
+            sleep 20
+          done
 
   build:
     name: Build for ${{ matrix.name }}

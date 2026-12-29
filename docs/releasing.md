@@ -1,13 +1,13 @@
 # Releasing
 
 1. Change `version` in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and commit both.
-2. Tag it and push the tag: `git tag v0.1.0 && git push origin v0.1.0`.
-3. GitHub runs every test, builds for macOS, Windows and Linux, signs the macOS build, and has Apple check it.
+2. Push the commit to `master`, then tag it and push the tag: `git tag v0.1.0 && git push origin v0.1.0`.
+3. GitHub waits for that commit's tests to pass, builds for macOS, Windows and Linux, signs the macOS build, and has Apple check it.
 4. Open the draft on the [releases page](https://github.com/debugger22/byebytes/releases), read it, and publish it. Nothing is public before that.
 
 To try the builds without releasing, start the Release workflow by hand from the Actions tab.
 
-If the macOS ARM64 test fails with "not acquired by Runner", GitHub had no Apple silicon machine free. Re-run that job.
+If the macOS ARM64 test fails with "not acquired by Runner", GitHub had no Apple silicon machine free. Re-run that job, then the release if it had already given up.
 
 ## macOS signing
 
