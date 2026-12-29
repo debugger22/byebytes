@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 736" width="900" height="736" role="img" aria-label="Example output of byebytes scan">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#120F48"/><stop offset=".55" stop-color="#250C46"/><stop offset="1" stop-color="#520A44"/></linearGradient></defs>
+<rect width="900" height="736" rx="14" fill="url(#g)"/>
+<rect x="24" y="20" width="12" height="12" rx="3.5" fill="#FF9F4B"/>
+<rect x="44" y="20" width="12" height="12" rx="3.5" fill="#FF2391"/>
+<rect x="64" y="20" width="12" height="12" rx="3.5" fill="#7B6DFF"/>
+<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="14" fill="#F6F3FF">
+<text x="34" y="66"><tspan fill="#FF6FB5">$</tspan> byebytes scan</text>
+<text x="34" y="102"><tspan fill="#FF9F4B" font-weight="700">  40.7 GB  Rebuild: your next build makes it again</tspan></text>
+<text x="34" y="144">  31.4 GB  Rust target folders</text>
+<text x="34" y="165">  18.9 GB    ~/code/engine/target<tspan fill="#A79BC9">  3 days ago</tspan></text>
+<text x="34" y="186">  12.5 GB    ~/code/old-game/target<tspan fill="#A79BC9">  8 months ago</tspan></text>
+<text x="34" y="228">   9.3 GB  Gradle and Android builds</text>
+<text x="34" y="249">   9.3 GB    ~/code/shop-android/app/build<tspan fill="#A79BC9">  12 days ago</tspan></text>
+<text x="34" y="291"><tspan fill="#FF6FB5" font-weight="700">   3.5 GB  Download: your tools fetch it again</tspan></text>
+<text x="34" y="333">   3.5 GB  node_modules</text>
+<text x="34" y="354">   2.4 GB    ~/code/shop/node_modules<tspan fill="#A79BC9">  yesterday</tspan></text>
+<text x="34" y="375">   1.1 GB    ~/code/blog/node_modules<tspan fill="#A79BC9">  13 months ago</tspan></text>
+<text x="34" y="417"><tspan fill="#5CD9F5" font-weight="700">   7.5 GB  Look first: check before removing</tspan></text>
+<text x="34" y="459">   7.5 GB  Simulators</text>
+<text x="34" y="480">   7.5 GB    ~/Library/Developer/CoreSimulator/Devices/4DB6<tspan fill="#A79BC9">  3 months ago</tspan></text>
+<text x="34" y="522"><tspan fill="#5CD9F5" font-weight="700">   1.8 GB  Finished worktrees: nothing in them would be lost</tspan></text>
+<text x="34" y="564">   1.8 GB    ~/code/shop/.claude/worktrees/fix-login<tspan fill="#A79BC9">  9 days ago</tspan></text>
+<text x="34" y="606"><tspan fill="#5CD9F5" font-weight="700">   1.7 GB  Worktrees that still hold something</tspan></text>
+<text x="34" y="648">   1.7 GB    ~/code/shop/.claude/worktrees/new-checkout<tspan fill="#A79BC9">  2 days ago</tspan></text>
+<text x="34" y="669"><tspan fill="#A79BC9">             It has uncommitted changes: src/cart.rs</tspan></text>
+<text x="34" y="711">Looked at 160,229 folders in 36.2 s. Nothing was changed.</text>
+</g>
+</svg>

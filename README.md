@@ -1,21 +1,64 @@
-# Byebytes
+<p align="center"><img src="docs/images/hero.webp" width="1280" alt="Byebytes: get your disk space back. Small colourful blocks wave goodbye as they leave a grid."></p>
+
+<p align="center">
+  <a href="https://github.com/debugger22/byebytes/actions/workflows/ci.yml"><img src="https://github.com/debugger22/byebytes/actions/workflows/ci.yml/badge.svg" alt="Tests"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-7B6DFF" alt="MIT licence"></a>
+</p>
 
 Byebytes finds the build files, caches, simulators and old worktrees that fill a developer's disk, shows exactly what they are, and removes the ones that can be made again. It is being built for macOS, Windows and Linux, in Rust.
 
-**Status: early.** The first technical tests are under way. There is nothing to install yet, and no code here deletes anything.
+> **Status: early.** `byebytes scan` works and is read-only. There is no code here yet that can remove anything.
 
-## How it will work
+<p align="center"><img src="docs/images/scan.svg" width="900" alt="Example output of byebytes scan: 40.7 GB your next build makes again, 3.5 GB your tools fetch again, and which worktrees are finished"></p>
 
-- **You see everything first.** Every folder on the list says why it is there and how to get it back.
-- **You decide what stays.** Keep a folder, a project, a pattern or a whole kind of file, and it is never touched.
-- **A name is never enough.** A folder called `target` is only cleaned if it really is Cargo's.
-- **It runs quietly.** Daily, weekly or monthly, with a small background program and no account.
+<p align="center"><sub>The real output, with sample folders.</sub></p>
 
-## Read more
+## Try it
 
-- [Build plan](PLAN.md): how it is put together, the safety rules, and the order of work
-- [Rules catalog](docs/rules-catalog.md): what it will clean for each language and tool, and the trap to avoid in each
-- [Phase 0 tests](spikes/README.md): the small programs that check the risky parts
+You need [Rust](https://rustup.rs) and Git.
+
+```sh
+git clone https://github.com/debugger22/byebytes
+cd byebytes
+cargo run --release -- scan ~/code     # what could be cleaned
+cargo run --release -- why ~/code/app/target     # what one folder is, and how it knows
+```
+
+Without a folder, `scan` looks through your whole home folder. Add `--all` to list everything, or `--json` for scripts.
+
+## How it stays safe
+
+<table>
+  <tr>
+    <td align="center" width="33%"><img src="docs/images/look.webp" width="140" alt="A block looking through a magnifying glass"></td>
+    <td align="center" width="33%"><img src="docs/images/keep.webp" width="140" alt="A block hugging another block that has a lock on it"></td>
+    <td align="center" width="33%"><img src="docs/images/sleep.webp" width="140" alt="A block asleep"></td>
+  </tr>
+  <tr>
+    <td valign="top"><b>A name is never enough.</b> A folder called <code>target</code> counts only if <code>Cargo.toml</code> is beside it, Cargo's own marker is inside it, and Git ignores it.</td>
+    <td valign="top"><b>Work is kept.</b> A worktree is finished only when it has no changes, no commits that exist nowhere else, and no stray files such as <code>.env</code>.</td>
+    <td valign="top"><b>When unsure, it does nothing.</b> If a check fails or cannot run, the folder is left alone.</td>
+  </tr>
+</table>
+
+It also counts honestly. Files shared with something that stays, such as hard links and macOS clones, are not counted as space you would get back.
+
+## What it knows
+
+| | |
+|---|---|
+| **Rust** | `target` folders, shared target folders, Cargo downloads, toolchains |
+| **Apple** | DerivedData, device support, simulators, Swift packages, CocoaPods |
+| **Android and JVM** | Gradle builds and caches, Kotlin/Native, Maven, emulators, SDK parts |
+| **JavaScript** | `node_modules`, Next.js and other framework output, npm, Yarn, pnpm and Bun caches, test browsers |
+| **Python** | virtual environments, tool caches, pip and uv caches |
+| **Everything else so far** | finished Git worktrees, Docker, Terraform, AI models |
+
+More are planned in the [rules catalog](docs/rules-catalog.md). Each rule is a [few lines of text](rules), with test folders it must match and look-alikes it must leave alone. New ones are welcome.
+
+## What comes next
+
+Removing things safely, with a 7-day hold so you can change your mind. Then scheduled cleanups, a warning before your disk fills up, and the app itself. The [plan](PLAN.md) has the details.
 
 ## Licence
 

@@ -21,4 +21,4 @@ restore = "cargo build"            # shown to people, never run
 
 ## Tests
 
-Every rule needs a case in [`tests/`](tests) that it must find, and a look-alike that it must leave alone. `cargo test` fails if either is missing.
+Every rule needs a case in [`tests/`](tests) that it must find, listing only the files it needs. The tests then take each file away in turn, stop Git ignoring the folder, and track a file in it, and expect the match to stop every time. Add a look-alike case for any trap you know of. `cargo test` fails if a rule has no case.
