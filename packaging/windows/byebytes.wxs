@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The Windows installer. It installs for one person, so it never asks for an administrator. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Byebytes" Language="1033" Version="$(var.Number)" Manufacturer="Byebytes contributors"
+           UpgradeCode="8D2E565E-8F96-471F-BE28-DA9192672BA1">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" Description="Byebytes $(var.Version)" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Byebytes is already installed." Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="byebytes.ico" SourceFile="assets\icons\byebytes.ico" />
+    <Property Id="ARPPRODUCTICON" Value="byebytes.ico" />
+    <Property Id="ARPCOMMENTS" Value="Version $(var.Version)" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/debugger22/byebytes" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <!-- The agent was on, so it has to run again after an update. -->
+    <Property Id="AGENTWASON">
+      <RegistrySearch Id="AgentAtLogin" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="dev.byebytes.agent" Type="raw" />
+    </Property>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="Programs" Name="Programs">
+          <Directory Id="AppFolder" Name="Byebytes">
+            <!-- Windows wants every part in someone's own folders to have a mark in the registry. -->
+            <Component Id="Command" Guid="617755BE-70FB-4091-9482-3C22C083D651">
+              <RegistryValue Root="HKCU" Key="Software\Byebytes" Name="Command" Type="integer" Value="1" KeyPath="yes" />
+              <File Id="Command" Source="$(var.Files)\byebytes.exe" />
+              <File Id="License" Source="$(var.Files)\LICENSE" />
+              <Environment Id="Path" Name="PATH" Action="set" Part="last" System="no" Permanent="no" Value="[AppFolder]" />
+              <RemoveFolder Id="AppFolder" On="uninstall" />
+              <RemoveFolder Id="Programs" Directory="Programs" On="uninstall" />
+            </Component>
+            <Component Id="Agent" Guid="418FE304-94F0-48ED-B350-A44C0A63B51C">
+              <RegistryValue Root="HKCU" Key="Software\Byebytes" Name="Agent" Type="integer" Value="1" KeyPath="yes" />
+              <File Id="Agent" Source="$(var.Files)\byebytes-agent.exe" />
+              <!-- The agent adds this one, so Windows shows its notifications under a name. -->
+              <RemoveRegistryKey Root="HKCU" Key="Software\Classes\AppUserModelId\dev.byebytes.agent" Action="removeOnUninstall" />
+            </Component>
+            <Component Id="App" Guid="D6EB40E8-996D-464D-8106-5597FC96F9F1">
+              <RegistryValue Root="HKCU" Key="Software\Byebytes" Name="App" Type="integer" Value="1" KeyPath="yes" />
+              <File Id="App" Source="$(var.Files)\byebytes-app.exe" />
+              <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="Byebytes" Target="[AppFolder]byebytes-app.exe"
+                        Description="Get back the disk space your tools are holding on to" Icon="byebytes.ico" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+    </Directory>
+
+    <Feature Id="Everything" Title="Byebytes">
+      <ComponentRef Id="Command" />
+      <ComponentRef Id="Agent" />
+      <ComponentRef Id="App" />
+    </Feature>
+
+    <!-- Windows can not replace a program that runs. A cleanup, which is byebytes.exe, is never stopped. -->
+    <CustomAction Id="NameStop" Property="WixQuietExecCmdLine" Value="&quot;[SystemFolder]taskkill.exe&quot; /F /IM byebytes-agent.exe /IM byebytes-app.exe" />
+    <CustomAction Id="Stop" BinaryKey="WixCA" DllEntry="WixQuietExec" Execute="immediate" Return="ignore" />
+    <!-- Nothing may be left that starts at login. -->
+    <CustomAction Id="NameAgentOff" Property="WixQuietExecCmdLine" Value="&quot;[AppFolder]byebytes.exe&quot; agent off" />
+    <CustomAction Id="AgentOff" BinaryKey="WixCA" DllEntry="WixQuietExec" Execute="immediate" Return="ignore" />
+    <CustomAction Id="StartAgent" FileKey="Agent" ExeCommand="" Return="asyncNoWait" />
+    <CustomAction Id="OpenWindow" FileKey="App" ExeCommand="" Return="asyncNoWait" />
+    <InstallExecuteSequence>
+      <Custom Action="NameAgentOff" After="CostFinalize">REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="AgentOff" After="NameAgentOff">REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="NameStop" After="AgentOff">1</Custom>
+      <Custom Action="Stop" After="NameStop">1</Custom>
+      <Custom Action="StartAgent" After="InstallFinalize">AGENTWASON AND NOT REMOVE</Custom>
+      <!-- Someone who opened the installer sees that it worked. One that runs silently opens nothing. -->
+      <Custom Action="OpenWindow" After="StartAgent">NOT Installed AND NOT WIX_UPGRADE_DETECTED AND UILevel &gt;= 3</Custom>
+    </InstallExecuteSequence>
+  </Product>
+</Wix>

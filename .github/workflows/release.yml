@@ -136,6 +136,24 @@ jobs:
             ! ldd /usr/bin/byebytes-app | grep 'not found'
             dnf remove -qy byebytes
             [ ! -e /usr/bin/byebytes ]"
+      - name: Make the Windows installer
+        if: runner.os == 'Windows'
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          ARCH: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+        run: |
+          # GitHub's ARM64 machines do not have WiX.
+          if [ -z "${WIX:-}" ]; then
+            curl -fsSL -o wix.zip https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip
+            echo "6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31  wix.zip" | sha256sum -c
+            7z x -y -owix wix.zip > /dev/null
+            export WIX="$PWD/wix"
+          fi
+          packaging/windows/installer.sh "$FILE" "$VERSION" "$ARCH"
+      - name: Try the Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: packaging/windows/try-installer.ps1 "$env:FILE.msi" "${{ needs.version.outputs.version }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.name }}
@@ -145,6 +163,7 @@ jobs:
             ${{ env.FILE }}.tar.gz
             ${{ env.FILE }}.deb
             ${{ env.FILE }}.rpm
+            ${{ env.FILE }}.msi
           if-no-files-found: error
 
   build-macos:
@@ -267,8 +286,8 @@ jobs:
         working-directory: files
         run: |
           sha256sum byebytes-* | tee SHA256SUMS
-          # Five archives, two .deb, two .rpm and a .dmg.
-          [ "$(wc -l < SHA256SUMS)" = 10 ]
+          # Five archives, two .deb, two .rpm, two .msi and a .dmg.
+          [ "$(wc -l < SHA256SUMS)" = 12 ]
       # Lets anyone prove a download was built here, from this code: gh attestation verify <file> -R debugger22/byebytes
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         if: github.ref_type == 'tag'

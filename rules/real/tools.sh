@@ -732,8 +732,8 @@ tool_vscode() {
   fi
   # The window has to open once. It stays open, so it is closed from here.
   timeout 40 xvfb-run -a code --no-sandbox --disable-gpu --wait . || true
-  # It downloads nothing if the extension is still there from the first time.
-  code --uninstall-extension editorconfig.editorconfig || true
+  # It downloads nothing if the extension is still there from the first time, even if it was removed.
+  rm -rf "$HOME/.vscode/extensions"
   code --install-extension editorconfig.editorconfig --force
 }
 left_vscode() {
