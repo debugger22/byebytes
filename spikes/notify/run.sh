@@ -1,17 +1,14 @@
 #!/bin/sh
 # Build "Byebytes Test.app" and check or send a test notification.
 #   spikes/notify/run.sh check   reads the permission only
-#   SIGN_AS=<certificate> spikes/notify/run.sh send
-#                                asks for permission, then shows a notification with two buttons
+#   spikes/notify/run.sh send    asks for permission, then shows a notification with two buttons
 #
-# macOS refuses notifications from an app without a real certificate ("Notifications are not allowed
-# for this application"). A free Apple Development certificate is enough for this test.
+# Without a certificate, macOS may refuse or ask late. If it reads "denied", allow "Byebytes Test" in
+# System Settings > Notifications. A free Apple Development certificate should make this reliable.
 set -eu
 if [ "${1:-check}" = send ] && [ -z "${SIGN_AS:-}" ]; then
-  echo "macOS only allows this from an app signed with a certificate. Yours:" >&2
-  security find-identity -v -p codesigning >&2
-  echo "Then run: SIGN_AS=<the long code> spikes/notify/run.sh send" >&2
-  exit 1
+  echo "No certificate given, so macOS may refuse. To use one, set SIGN_AS to a code from:" >&2
+  echo "  security find-identity -v -p codesigning" >&2
 fi
 cd "$(dirname "$0")/.."
 cargo build --release -q -p spike-notify

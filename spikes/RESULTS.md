@@ -12,7 +12,7 @@ Measured on an Apple silicon Mac with macOS 26.7 and a 60 Hz display.
 | How fast does the panel open after a click? | Under 300 ms | **Pass, with a catch.** Usually 96 to 121 ms. The first launch of a new build, or one not used for a few minutes, took 434 to 1,258 ms |
 | How much memory does the tray program use without GPUI? | Under 25 MB | **Pass.** 13 MB footprint, almost no processor time |
 | Does macOS warn about low space? | At three levels | **Partly.** It warned at about 9% free and again when space came back. The two lower levels never arrived, even on a full test disk |
-| Can a small program without GPUI use notifications? | Yes | **Only when signed with a certificate.** Without one, macOS refuses with "Notifications are not allowed for this application", however the app is started. The buttons still need testing with one |
+| Can a small program without GPUI use notifications? | Yes | **Not settled.** An app without a certificate was refused at first, then macOS showed something late, and the permission now reads "denied". It needs a test with a certificate, and the buttons still have to be clicked |
 
 Outside an app bundle, asking macOS about notifications crashes the program at once.
 
