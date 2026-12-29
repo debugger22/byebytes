@@ -4,7 +4,11 @@ version = "0.0.0"
 edition.workspace = true
 publish.workspace = true
 
-[dependencies]
+[target.'cfg(not(target_os = "linux"))'.dependencies]
 png = "0.18"
 tao = "0.38"
 tray-icon = "0.29"
+
+# On Linux, tray-icon loads GTK and uses 79 MB. ksni speaks to the desktop directly.
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.4", default-features = false, features = ["zruntime", "blocking"] }
