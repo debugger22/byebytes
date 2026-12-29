@@ -333,6 +333,29 @@ pub fn data_folder(home: &Path, var: &dyn Fn(&str) -> Option<String>) -> PathBuf
     }
 }
 
+/// The file that starts the background agent at login. Windows has a list of its own instead.
+pub fn login_file(home: &Path) -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
+        Some(home.join("Library/LaunchAgents/dev.byebytes.agent.plist"))
+    } else if cfg!(target_os = "linux") {
+        let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".config"));
+        Some(config.join("systemd/user/dev.byebytes.agent.service"))
+    } else {
+        None
+    }
+}
+
+/// Whether a file is on a disk that nobody can write to, such as an open disk image. macOS also
+/// shows an app that was started straight from Downloads at such a place, for as long as it runs.
+#[cfg(target_os = "macos")]
+pub fn is_read_only(path: &Path) -> bool {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else { return false };
+    let mut s: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `path` ends in a zero byte and `s` is the struct the call fills in.
+    unsafe { libc::statfs(path.as_ptr(), &mut s) == 0 && s.f_flags & libc::MNT_RDONLY as u32 != 0 }
+}
+
 /// Create a folder that only this user can open.
 pub fn create_private(path: &Path) -> std::io::Result<()> {
     #[allow(unused_mut)]

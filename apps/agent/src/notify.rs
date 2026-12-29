@@ -60,7 +60,7 @@ mod system {
 
     pub fn show(from: Note<'_>) {
         let mut note = notify_rust::Notification::new();
-        note.appname("Byebytes").summary(from.title).body(from.body).icon("byebytes");
+        note.appname("Byebytes").summary(from.title).body(from.body).icon("dev.byebytes.app");
         if let Some(clean) = from.clean {
             note.action("clean", clean);
         }

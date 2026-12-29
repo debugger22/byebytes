@@ -72,7 +72,7 @@ impl Setup {
         self.run_with(stop_at, args, None)
     }
 
-    fn run_with(&self, stop_at: &str, args: &[&str], input: Option<&str>) -> (i32, String) {
+    fn command(&self, stop_at: &str, args: &[&str]) -> Command {
         let home = self.base.join("home");
         let mut command = Command::new(env!("CARGO_BIN_EXE_byebytes"));
         command.args(args).env_clear().current_dir(&self.base);
@@ -86,6 +86,11 @@ impl Setup {
         let path = std::env::var_os("PATH").unwrap_or_default();
         command.env("PATH", std::env::join_paths(std::iter::once(self.base.join("bin")).chain(std::env::split_paths(&path))).unwrap());
         command.env("HOME", &home).env("USERPROFILE", &home).env("BYEBYTES_ONLY_INSIDE", &self.base).env("BYEBYTES_STOP_AT", stop_at);
+        command
+    }
+
+    fn run_with(&self, stop_at: &str, args: &[&str], input: Option<&str>) -> (i32, String) {
+        let mut command = self.command(stop_at, args);
         if let Some(text) = input {
             use std::io::Write;
             let mut child =
@@ -524,4 +529,26 @@ fn a_development_build_stays_in_the_temporary_folder() {
     // The same command, where the project is in the temporary folder.
     clean(&s.base);
     assert!(!s.app().join("target").exists());
+}
+
+#[test]
+fn a_newer_version_is_only_told_about() {
+    let s = Setup::new();
+    // A test never uses the internet, and says so.
+    let (code, text) = s.run("", &["update"]);
+    assert!(code == 1 && text.contains("development build"), "{text}");
+    let answer = s.base.join("releases.json");
+    fs::write(&answer, r#"[{"tag_name":"v99.1.0"},{"tag_name":"v99.0.0"}]"#).unwrap();
+    let ask = |args: &[&str]| {
+        let out = s.command("", args).env("BYEBYTES_RELEASES", &answer).output().unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let text = ask(&["update"]);
+    assert!(text.contains("Byebytes 99.1.0 is out") && text.contains("https://github.com/debugger22/byebytes/releases/tag/v99.1.0"), "{text}");
+    assert_eq!(ask(&["work", "update"]), "{\"newer\":\"99.1.0\"}\n");
+    fs::write(&answer, "[]").unwrap();
+    assert!(ask(&["update"]).contains("99.1.0"), "it stays known until it is installed");
+    assert!(s.store().settings().unwrap().updates);
+    ask(&["update", "--daily", "no"]);
+    assert!(!s.store().settings().unwrap().updates);
 }

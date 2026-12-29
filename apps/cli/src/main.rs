@@ -2,6 +2,7 @@
 
 mod clean;
 mod startup;
+mod updates;
 mod watch;
 
 use bb_platform::bytes;
@@ -60,6 +61,12 @@ enum Command {
     Agent {
         #[arg(value_enum, default_value_t = watch::Switch::Status)]
         what: watch::Switch,
+    },
+    /// See whether a newer version is out. It only tells you, and never installs anything
+    Update {
+        /// Whether the background agent looks once a day
+        #[arg(long, value_name = "YES|NO", value_parser = watch::yes_or_no)]
+        daily: Option<bool>,
     },
     /// What the background agent starts
     #[command(hide = true, subcommand)]
@@ -165,6 +172,7 @@ fn run(command: Command) -> Result<String, String> {
         Command::Grew { days } => watch::grew(&home, &var, days),
         Command::Schedule(change) => watch::schedule(&home, &var, &change),
         Command::Agent { what } => watch::agent(&home, what),
+        Command::Update { daily } => updates::update(&home, &var, daily),
         Command::Work(work) => watch::work(&scanner, &home, &var, &work),
         Command::Held => clean::held(&home, &var),
         Command::Restore { number } => clean::restore(&home, &var, number),

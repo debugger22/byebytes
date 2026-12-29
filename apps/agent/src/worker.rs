@@ -4,7 +4,8 @@ use crate::{
     Event, View,
     brain::{self, DAY, Do, HOUR, Known},
     notify::{self, Answer, Note},
-    window::Window,
+    own::{Fate, Own},
+    window::{Window, open_page},
 };
 use bb_platform::{Machine, bytes};
 use bb_store::{AlertKind, Every, Found, State, Store, now};
@@ -14,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::mpsc::{Receiver, RecvTimeoutError, Sender},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// Work for the `byebytes` program.
@@ -24,7 +25,19 @@ pub enum Job {
     Clean,
     MakeRoom,
     EndHolds,
+    Update,
     Offer(i64),
+}
+
+/// Why the agent has to stop.
+#[derive(Debug)]
+pub enum End {
+    /// Something is so wrong that starting again is best.
+    Problem(String),
+    /// Another version is in its place now.
+    Replaced,
+    /// Byebytes was removed.
+    Gone,
 }
 
 impl Job {
@@ -34,10 +47,13 @@ impl Job {
             Self::Clean => "clean",
             Self::MakeRoom => "make-room",
             Self::EndHolds => "end-holds",
+            Self::Update => "update",
             Self::Offer(_) => "offer",
         }
     }
 }
+
+const OWN: &str = env!("CARGO_PKG_VERSION");
 
 pub struct Worker {
     store: Store,
@@ -68,10 +84,17 @@ impl Worker {
         Ok(Self { store, home: home.into(), data: data.into(), program, window, send, running: None, sure: (0, vec![]), sample: (0, 0) })
     }
 
-    /// Only comes back when something is so wrong that starting again is best.
-    pub fn run(mut self, events: &Receiver<Event>, mut show: impl FnMut(View)) -> String {
+    /// Only comes back when the agent has to stop.
+    pub fn run(mut self, mut own: Own, events: &Receiver<Event>, mut show: impl FnMut(View)) -> End {
         let mut shown = View::default();
         loop {
+            if self.running.is_none() {
+                match own.fate(Instant::now()) {
+                    Fate::Same => {}
+                    Fate::Replaced => return End::Replaced,
+                    Fate::Gone => return End::Gone,
+                }
+            }
             // One problem, such as a history file that is busy, must not end the agent.
             if let Err(e) = self.look() {
                 self.log(&e.to_string());
@@ -91,7 +114,7 @@ impl Worker {
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return "the menu is gone".into(),
+                Err(RecvTimeoutError::Disconnected) => return End::Problem("the menu is gone".into()),
             }
         }
     }
@@ -123,6 +146,7 @@ impl Worker {
             Some(Do::Clean) => self.start(Job::Clean),
             Some(Do::MakeRoom) => self.start(Job::MakeRoom),
             Some(Do::EndHolds) => self.start(Job::EndHolds),
+            Some(Do::Update) => self.start(Job::Update),
             Some(Do::Tell(kind)) => self.tell(kind, &known),
             None => Ok(()),
         }
@@ -156,6 +180,7 @@ impl Worker {
             tried_clean: store.mark("clean")?,
             tried_room: store.mark("make-room")?,
             tried_holds: store.mark("end-holds")?,
+            tried_update: store.mark("update")?,
             hold_is_over: store.in_state(State::Held)?.iter().any(|r| r.what.hold_until.is_some_and(|t| t <= now)),
             sure: self.sure.1.iter().map(|f| f.frees).sum(),
             most_in_hour: most(now.saturating_sub(HOUR))?,
@@ -168,7 +193,7 @@ impl Worker {
         let free = bb_platform::free_space(&self.home).map_or(0, |(free, _)| free);
         let sure: u64 = self.sure.1.iter().map(|f| f.frees).sum();
         let offer = match self.running {
-            Some(Job::Scan) | None => (sure > 0).then(|| format!("Clean {} of old build files", bytes(sure))),
+            Some(Job::Scan | Job::Update) | None => (sure > 0).then(|| format!("Clean {} of old build files", bytes(sure))),
             Some(_) => None,
         };
         let settings = self.store.settings()?;
@@ -176,19 +201,21 @@ impl Worker {
         let next = bb_store::next_cleanup(&settings, self.store.mark("skip")?, now(), &zone);
         let next = match (self.running, next) {
             (Some(Job::Scan), _) => "Looking for things to clean".into(),
-            (Some(_), _) => "Cleaning".into(),
-            (None, Some(t)) if settings.clean != Every::Off => {
+            (Some(job), _) if job != Job::Update => "Cleaning".into(),
+            (_, Some(t)) if settings.clean != Every::Off => {
                 let when = Timestamp::from_second(t as i64).map(|t| t.to_zoned_datetime(zone).strftime("%A, %H:%M").to_string());
                 when.map_or_else(|_| "Cleans by itself".into(), |w| format!("Next cleanup: {w}"))
             }
             _ => "Cleans only when you ask".into(),
         };
-        Ok(View { free: format!("{} free", bytes(free)), offer, next })
+        let newer = self.store.newer_than(OWN)?.map(|v| format!("Get Byebytes {v}"));
+        Ok(View { free: format!("{} free", bytes(free)), offer, next, newer })
     }
 
     fn handle(&mut self, event: Event) -> bb_store::Result<()> {
         match event {
             Event::Disk => {}
+            Event::Update => self.store.newer_than(OWN)?.iter().for_each(|v| open_page(&bb_store::page(v))),
             Event::Scan if self.running.is_none() => self.start(Job::Scan)?,
             Event::Clean if self.running.is_none() => {
                 let alert = self.store.add_alert(now(), AlertKind::Asked, &self.sure.1)?;

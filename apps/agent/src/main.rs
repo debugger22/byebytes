@@ -5,11 +5,13 @@
 
 mod brain;
 mod notify;
+mod own;
 mod tray;
 mod window;
 mod worker;
 
 use std::{path::PathBuf, sync::mpsc};
+use worker::End;
 
 /// What can happen, from the menu, a notification, or a program that ended.
 #[derive(Debug)]
@@ -24,6 +26,8 @@ pub enum Event {
     },
     /// "Look again now" in the menu.
     Scan,
+    /// "Get Byebytes ..." in the menu.
+    Update,
     /// The system says something about a disk.
     Disk,
     Done {
@@ -39,6 +43,8 @@ pub struct View {
     /// Such as "Clean 31 GB of old build files". `None` when there is nothing to clean.
     pub offer: Option<String>,
     pub next: String,
+    /// Such as "Get Byebytes 0.2.0". `None` when this is the newest version.
+    pub newer: Option<String>,
 }
 
 fn main() {
@@ -54,6 +60,8 @@ fn start() -> Result<(), String> {
     let test_data = if cfg!(debug_assertions) { var("BYEBYTES_DATA").map(PathBuf::from) } else { None };
     let data = test_data.unwrap_or_else(|| bb_platform::data_folder(&home, &var));
     let Some(lock) = worker::only_one(&data)? else { return Ok(()) };
+    let program = std::env::current_exe().map_err(|e| e.to_string())?;
+    let own = own::Own::new(&program);
     let (send, receive) = mpsc::channel();
     let window = window::Window::find();
     let worker = worker::Worker::new(&home, &data, window.clone(), send.clone())?;
@@ -66,10 +74,23 @@ fn start() -> Result<(), String> {
     });
     notify::prepare(&send);
     tray::run(send, window, move |show| {
-        let _lock = lock;
-        // If this ever ends, end the program with an error, so the system starts it again.
-        let problem = worker.run(&receive, show);
-        eprintln!("byebytes-agent: {problem}");
+        let end = worker.run(own, &receive, show);
+        // The next one can only start once this is free.
+        drop(lock);
+        match end {
+            End::Gone => {
+                own::forget(&home, &program);
+                std::process::exit(0);
+            }
+            // Windows does not start it again, so the new version is started from here.
+            End::Replaced if cfg!(windows) => {
+                let code = i32::from(std::process::Command::new(&program).spawn().is_err());
+                std::process::exit(code);
+            }
+            End::Replaced => {}
+            End::Problem(problem) => eprintln!("byebytes-agent: {problem}"),
+        }
+        // It ends with an error, so the system starts it again.
         std::process::exit(1);
     })
 }

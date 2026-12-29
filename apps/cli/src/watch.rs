@@ -71,7 +71,7 @@ pub struct Schedule {
 #[derive(Clone, Copy)]
 struct Limit(Option<u64>);
 
-fn yes_or_no(text: &str) -> Result<bool, String> {
+pub fn yes_or_no(text: &str) -> Result<bool, String> {
     match text {
         "yes" => Ok(true),
         "no" => Ok(false),
@@ -187,6 +187,8 @@ pub enum Work {
         #[arg(long)]
         sleep: Option<PathBuf>,
     },
+    /// See whether a newer version is out
+    Update,
     /// Say what it takes to wake a project
     Needs { project: PathBuf },
     /// Wake a project. Reads the commands that a person allowed from standard input
@@ -234,6 +236,10 @@ pub fn work(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, work: &Work) -> Re
         Work::Chosen { sleep } => {
             drop(store);
             return chosen(scanner, home, var, sleep.as_deref());
+        }
+        Work::Update => {
+            let newer = crate::updates::look(&store)?;
+            return Ok(format!("{{\"newer\":{}}}\n", newer.map_or_else(|| "null".into(), |v| format!("\"{v}\""))));
         }
         Work::Needs { project } => {
             drop(store);

@@ -671,6 +671,7 @@ version = "0.1.0-alpha.3"
 dependencies = [
  "jiff 1.1.1",
  "rusqlite",
+ "semver",
  "serde",
  "serde_json",
  "tempfile",
@@ -812,6 +813,7 @@ dependencies = [
  "bb-scan",
  "bb-store",
  "clap",
+ "semver",
  "serde",
  "serde_json",
  "tempfile",

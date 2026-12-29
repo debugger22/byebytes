@@ -16,15 +16,11 @@ impl Window {
     }
 
     fn command(&self) -> Command {
-        #[allow(unused_mut)]
         let mut command = Command::new(&self.program);
         // The window stays when the agent ends.
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        #[cfg(target_os = "linux")]
-        if ["DISPLAY", "WAYLAND_DISPLAY"].iter().all(|n| std::env::var_os(n).is_none()) {
-            command.envs(desktop());
-        }
+        with_desktop(&mut command);
         command
     }
 
@@ -34,6 +30,33 @@ impl Window {
             // On Unix a program that ended stays in the list until someone asks how it ended.
             std::thread::spawn(move || child.wait());
         }
+    }
+}
+
+/// Open a page in someone's browser.
+pub fn open_page(address: &str) {
+    let (program, first) = if cfg!(target_os = "macos") {
+        ("/usr/bin/open", None)
+    } else if cfg!(windows) {
+        // The part of Windows that opens links. `start` would give some characters a meaning.
+        ("rundll32", Some("url.dll,FileProtocolHandler"))
+    } else {
+        ("xdg-open", None)
+    };
+    let mut command = Command::new(program);
+    command.args(first).arg(address);
+    with_desktop(&mut command);
+    if let Ok(mut child) = command.spawn() {
+        std::thread::spawn(move || child.wait());
+    }
+}
+
+/// Tell a program where the desktop is, if the agent does not know.
+#[allow(unused_variables)]
+fn with_desktop(command: &mut Command) {
+    #[cfg(target_os = "linux")]
+    if ["DISPLAY", "WAYLAND_DISPLAY"].iter().all(|n| std::env::var_os(n).is_none()) {
+        command.envs(desktop());
     }
 }
 

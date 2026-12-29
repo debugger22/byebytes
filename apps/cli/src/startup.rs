@@ -18,7 +18,7 @@ mod system {
     };
 
     fn file(home: &Path) -> PathBuf {
-        home.join(format!("Library/LaunchAgents/{NAME}.plist"))
+        bb_platform::login_file(home).unwrap_or_default()
     }
 
     fn session() -> Result<String, String> {
@@ -31,6 +31,9 @@ mod system {
     }
 
     pub fn turn_on(home: &Path, program: &Path) -> Result<(), String> {
+        if bb_platform::is_read_only(program) {
+            return Err("move Byebytes to your Applications folder first, and open it from there. From here it could not start at login".into());
+        }
         let path = program.to_str().ok_or("the program is in a folder whose name is not valid text")?;
         let path = path.replace('&', "&amp;").replace('<', "&lt;");
         let text = format!(
@@ -75,8 +78,7 @@ mod system {
     };
 
     fn file(home: &Path) -> PathBuf {
-        let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".config"));
-        config.join(format!("systemd/user/{NAME}.service"))
+        bb_platform::login_file(home).unwrap_or_default()
     }
 
     pub fn is_on(home: &Path) -> bool {
@@ -87,9 +89,11 @@ mod system {
         let path = program.to_str().ok_or("the program is in a folder whose name is not valid text")?;
         // Systemd gives % and $ a meaning of their own.
         // Ending the agent must not end a cleanup or the window it started, hence KillMode.
+        // Without the condition, systemd would try again every minute after Byebytes is uninstalled.
+        let there = path.replace('%', "%%");
         let path = path.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%").replace('$', "$$");
         let text = format!(
-            "[Unit]\nDescription=Byebytes background agent\n\n[Service]\nExecStart=\"{path}\"\nRestart=on-failure\nRestartSec=60\nKillMode=process\n\n[Install]\nWantedBy=default.target\n"
+            "[Unit]\nDescription=Byebytes background agent\nConditionFileIsExecutable={there}\n\n[Service]\nExecStart=\"{path}\"\nRestart=on-failure\nRestartSec=60\nKillMode=process\n\n[Install]\nWantedBy=default.target\n"
         );
         let file = file(home);
         let problem = |e: std::io::Error| format!("{}: {e}", file.display());

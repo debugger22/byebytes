@@ -57,6 +57,9 @@ mod system {
             if self.window.is_some() {
                 menu.push(button(OPEN, |t, _| t.window.iter().for_each(Window::open)));
             }
+            if let Some(newer) = &self.view.newer {
+                menu.push(button(newer, |t, _| drop(t.send.send(Event::Update))));
+            }
             menu.extend([MenuItem::Separator, text(&self.view.next), button(LOOK, |t, _| drop(t.send.send(Event::Scan))), MenuItem::Separator]);
             menu.push(button(QUIT, |_, _| std::process::exit(0)));
             menu
@@ -136,6 +139,8 @@ mod system {
         offer: MenuItem,
         offer_shown: bool,
         next: MenuItem,
+        newer: MenuItem,
+        newer_shown: bool,
     }
 
     impl Parts {
@@ -144,6 +149,7 @@ mod system {
             let icon = Icon::from_rgba(data, width, height).map_err(|e| e.to_string())?;
             let (free, next) = (MenuItem::with_id("free", "Byebytes", false, None), MenuItem::with_id("next", "Starting", false, None));
             let offer = MenuItem::with_id("clean", "Clean", true, None);
+            let newer = MenuItem::with_id("update", "Update", true, None);
             let menu = Menu::new();
             let look = MenuItem::with_id("look", LOOK, true, None);
             let quit = MenuItem::with_id("quit", QUIT, true, None);
@@ -161,7 +167,7 @@ mod system {
             #[cfg(not(target_os = "macos"))]
             let builder = builder.with_icon(icon);
             let tray = builder.build().map_err(|e| e.to_string())?;
-            Ok(Self { tray, menu, free, offer, offer_shown: false, next })
+            Ok(Self { tray, menu, free, offer, offer_shown: false, next, newer, newer_shown: false })
         }
 
         /// A click opens the panel, and a right click the menu. But VoiceOver presses the icon
@@ -179,6 +185,16 @@ mod system {
             if view.offer.is_some() != self.offer_shown {
                 let changed = if view.offer.is_some() { self.menu.insert(&self.offer, 1) } else { self.menu.remove(&self.offer) };
                 self.offer_shown = if changed.is_ok() { view.offer.is_some() } else { self.offer_shown };
+            }
+            if let Some(text) = &view.newer {
+                self.newer.set_text(text);
+            }
+            // Just above "Quit".
+            let last = self.menu.items().len().saturating_sub(1);
+            if view.newer.is_some() && !self.newer_shown {
+                self.newer_shown = self.menu.insert(&self.newer, last).is_ok();
+            } else if view.newer.is_none() && self.newer_shown {
+                self.newer_shown = self.menu.remove(&self.newer).is_err();
             }
         }
     }
@@ -238,6 +254,7 @@ mod system {
                     "clean" => drop(send.send(Event::Clean)),
                     "open" => window.iter().for_each(Window::open),
                     "look" => drop(send.send(Event::Scan)),
+                    "update" => drop(send.send(Event::Update)),
                     "quit" => std::process::exit(0),
                     _ => {}
                 },

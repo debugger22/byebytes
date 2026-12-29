@@ -463,6 +463,8 @@ fn by_git(rule: &Rule, answer: Option<git::Ignored>) -> Result<bool, &'static st
     match answer {
         _ if !rule.git_ignored => Ok(true),
         Some(git::Ignored::Yes) => Ok(true),
+        // Such as `tmp/cache` in a Rails project that ignores all of `tmp`.
+        Some(git::Ignored::WithTheRest) if rule.without_git == WithoutGit::Sure => Ok(true),
         Some(git::Ignored::No) => Err("Git does not ignore it"),
         Some(git::Ignored::HoldsFiles) => Err("Git tracks files in it, or would"),
         Some(git::Ignored::Unknown) => Err("Git could not say whether it is ignored"),

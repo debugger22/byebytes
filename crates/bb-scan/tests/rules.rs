@@ -170,7 +170,7 @@ fn what_was_downloaded_as_it_is_stays() {
         for f in ["dist/index.js", "package-lock.json", "node_modules/.package-lock.json", ".next/BUILD_ID", ".svelte-kit/x"] {
             write(&code, &base, &format!("tools/checkout/{f}"), None);
         }
-        for f in ["Cargo.toml", "target/CACHEDIR.TAG"] {
+        for f in ["Cargo.toml", "target/CACHEDIR.TAG", "tmp/cache/bootsnap/load-path-cache"] {
             write(&code, &base, &format!("tools/mine/{f}"), None);
         }
         if in_ignored_folder {
@@ -182,8 +182,12 @@ fn what_was_downloaded_as_it_is_stays() {
             .map(|i| (i.path.strip_prefix(&code).unwrap().to_owned(), i.group))
             .collect();
         found.sort();
-        let want = [("tools/checkout/.next", Group::Look), ("tools/checkout/node_modules", Group::Look), ("tools/mine/target", Group::Rebuild)];
-        assert_eq!(found, want.map(|(p, g)| (PathBuf::from(p), g)), "{in_ignored_folder}");
+        let mut want = vec![("tools/checkout/.next", Group::Look), ("tools/checkout/node_modules", Group::Look), ("tools/mine/target", Group::Rebuild)];
+        if in_ignored_folder {
+            // That Git ignores it is the second piece of evidence.
+            want.push(("tools/mine/tmp/cache", Group::Rebuild));
+        }
+        assert_eq!(found, want.into_iter().map(|(p, g)| (PathBuf::from(p), g)).collect::<Vec<_>>(), "{in_ignored_folder}");
     }
 }
 

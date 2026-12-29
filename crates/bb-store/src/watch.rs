@@ -42,6 +42,8 @@ pub struct Settings {
     pub folders: Vec<PathBuf>,
     /// Rules that wait for a person. Nothing they find goes by itself.
     pub ask: Vec<String>,
+    /// Look once a day whether a newer version is out.
+    pub updates: bool,
 }
 
 impl Default for Settings {
@@ -57,6 +59,7 @@ impl Default for Settings {
             warn_dropping: true,
             folders: vec![],
             ask: vec![],
+            updates: true,
         }
     }
 }

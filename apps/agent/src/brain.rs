@@ -24,6 +24,8 @@ pub enum Do {
     MakeRoom,
     /// Delete things whose time on hold is over.
     EndHolds,
+    /// See whether a newer version is out.
+    Update,
     Tell(AlertKind),
 }
 
@@ -46,6 +48,7 @@ pub struct Known {
     pub tried_clean: Option<u64>,
     pub tried_room: Option<u64>,
     pub tried_holds: Option<u64>,
+    pub tried_update: Option<u64>,
     pub hold_is_over: bool,
     /// What one click could free, from the last scan.
     pub sure: u64,
@@ -108,7 +111,10 @@ pub fn decide(k: &Known, zone: &TimeZone) -> Option<Do> {
     if s.keep_free.is_some_and(|goal| k.free < goal) && k.sure > 0 && !k.machine.busy && k.since(k.tried_room) >= 6 * HOUR {
         return Some(Do::MakeRoom);
     }
-    scan_is_due(k).then_some(Do::Scan)
+    if scan_is_due(k) {
+        return Some(Do::Scan);
+    }
+    (s.updates && k.since(k.tried_update) >= DAY && !k.machine.busy).then_some(Do::Update)
 }
 
 /// Every hour, but never more than 1% of the time, and once a day on battery.
@@ -177,6 +183,7 @@ mod tests {
             tried_clean: None,
             tried_room: None,
             tried_holds: None,
+            tried_update: Some(now),
             hold_is_over: false,
             sure: 0,
             most_in_hour: 200 * GB,
@@ -194,6 +201,19 @@ mod tests {
         k.settings_changed = Some(now - 7 * DAY);
         assert_eq!(decide(&k, &TimeZone::UTC), Some(Do::Clean));
         k.machine.busy = true;
+        assert_eq!(decide(&k, &TimeZone::UTC), None);
+    }
+
+    #[test]
+    fn new_versions_are_looked_for_once_a_day() {
+        let now = at("2026-12-29T12:00[UTC]");
+        let mut k = Known { tried_update: None, ..known(now) };
+        assert_eq!(decide(&k, &TimeZone::UTC), Some(Do::Update));
+        k.tried_update = Some(now - DAY + 1);
+        assert_eq!(decide(&k, &TimeZone::UTC), None);
+        k.tried_update = Some(now - DAY);
+        assert_eq!(decide(&k, &TimeZone::UTC), Some(Do::Update));
+        k.settings.updates = false;
         assert_eq!(decide(&k, &TimeZone::UTC), None);
     }
 
@@ -220,12 +240,13 @@ mod tests {
         scans: Vec<u64>,
         cleans: Vec<u64>,
         rooms: Vec<u64>,
+        updates: Vec<u64>,
         told: Vec<Alert>,
     }
 
     fn month(settings: Settings, answer: Option<&str>, start_free: u64, per_day: u64, asleep: impl Fn(u64) -> bool) -> Month {
         let start = at("2026-12-01T00:00[UTC]");
-        let mut m = Month { scans: vec![], cleans: vec![], rooms: vec![], told: vec![] };
+        let mut m = Month { scans: vec![], cleans: vec![], rooms: vec![], updates: vec![], told: vec![] };
         let (mut free, mut grown) = (start_free, 0);
         let mut free_log: Vec<(u64, u64)> = vec![];
         let mut most_since_low = free;
@@ -256,6 +277,7 @@ mod tests {
                 cleaned: m.cleans.last().copied(),
                 tried_clean: m.cleans.last().copied(),
                 tried_room: m.rooms.last().copied(),
+                tried_update: m.updates.last().copied(),
                 sure: if m.scans.is_empty() { 0 } else { grown },
                 most_in_hour: most(now - HOUR),
                 most_since_low,
@@ -281,6 +303,7 @@ mod tests {
                         most_since_low = free;
                     }
                 }
+                Some(Do::Update) => m.updates.push(now),
                 Some(Do::EndHolds) => panic!("nothing is on hold"),
                 None => {}
             }
@@ -300,6 +323,7 @@ mod tests {
     fn a_month_without_a_schedule_stays_polite() {
         let m = month(Settings::default(), Some("dismiss"), 400 * GB, 2 * GB, night);
         assert!(m.cleans.is_empty() && m.rooms.is_empty(), "nothing is cleaned until someone chooses it");
+        assert!(m.updates.len() >= 28 && m.updates.windows(2).all(|w| w[1] - w[0] >= DAY), "{:?}", m.updates);
         assert!(a_day_apart(&m.told) && m.told.iter().all(|a| a.kind == AlertKind::BuiltUp));
         // 10 GB, a week later, then only when there is twice as much.
         assert_eq!(m.told.len(), 3, "{:?}", m.told);

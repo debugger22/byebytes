@@ -5,6 +5,7 @@
 
 mod asleep;
 mod due;
+mod newest;
 mod stats;
 mod watch;
 
@@ -17,6 +18,7 @@ use std::{
 
 pub use asleep::Asleep;
 pub use due::{last_due, next_cleanup, next_due};
+pub use newest::page;
 pub use stats::{Cleanup, Records, Removed, Table, ask, export};
 pub use watch::{Alert, AlertKind, Every, Found, Scan, Settings};
 
@@ -233,6 +235,9 @@ const FORMATS: &[&str] = &[
     CREATE TABLE asleep (project TEXT PRIMARY KEY, cleanup INTEGER NOT NULL REFERENCES cleanups(id)) STRICT;
     -- The commands someone allowed to run in a project, one on each line.
     CREATE TABLE agreed (project TEXT PRIMARY KEY, commands TEXT NOT NULL) STRICT;
+",
+    "
+    CREATE TABLE newest (id INTEGER PRIMARY KEY CHECK (id = 1), version TEXT NOT NULL) STRICT;
 ",
 ];
 
