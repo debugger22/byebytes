@@ -7,7 +7,11 @@
 
 Byebytes finds the build files, caches, simulators and old worktrees that fill a developer's disk, shows exactly what they are, and removes the ones that can be made again. It is being built for macOS, Windows and Linux, in Rust.
 
-> **Status: early.** The command line works: `byebytes scan` only looks, and `byebytes clean` shows its list and asks before it removes anything. The app itself is still being built.
+> **Status: early.** The window, the command line and the background agent work and are tested on six systems, but few people have used them yet. There is no download so far, so you build it yourself. Nothing is removed before you have seen the list.
+
+<p align="center"><img src="docs/images/window.webp" width="900" alt="The Byebytes window. 157 GB can go. The disk is drawn as blocks, coloured by what they are, beside a list of what can be cleaned."></p>
+
+<p align="center"><sub>The real window, with a made-up disk.</sub></p>
 
 <p align="center"><img src="docs/images/scan.svg" width="900" alt="Example output of byebytes scan: 40.7 GB your next build makes again, 3.5 GB your tools fetch again, and which worktrees are finished"></p>
 
@@ -20,6 +24,15 @@ You need [Rust](https://rustup.rs) and Git.
 ```sh
 git clone https://github.com/debugger22/byebytes
 cd byebytes
+cargo build --release
+target/release/byebytes-app            # the window
+```
+
+On Linux, the window needs a few packages to build. [ci.yml](.github/workflows/ci.yml) has the list.
+
+The command line can do the same:
+
+```sh
 cargo run --release -- scan ~/code     # what could be cleaned
 cargo run --release -- why ~/code/app/target     # what one folder is, and how it knows
 cargo run --release -- clean ~/code    # shows the list, and asks before it removes anything
@@ -29,10 +42,9 @@ Without a folder, `scan` looks through your whole home folder. Add `--all` to li
 
 `clean` takes only what your next build makes again. Add `--downloads`, `--worktrees` or `--look` for more. Worktrees, and anything that needs a look first, go on hold for 7 days: `held` lists them and `restore` puts one back. `keep` protects a folder for good.
 
-To let it work by itself, build both programs and turn on the background agent. It sits in the menu bar or tray, warns you before the disk is full, and cleans only if you give it a schedule:
+To let it work by itself, turn on the background agent, on the Schedule page or here. It sits in the menu bar or tray, warns you before the disk is full, and cleans only if you give it a schedule:
 
 ```sh
-cargo build --release
 target/release/byebytes agent on
 target/release/byebytes schedule weekly     # or daily, monthly, off
 target/release/byebytes need 40G            # make room for something now
@@ -71,7 +83,7 @@ More are planned in the [rules catalog](docs/rules-catalog.md). Each rule is a [
 
 ## What comes next
 
-The app itself, and rules for more tools. The [plan](PLAN.md) has the details.
+Installers, a way to put a whole project to sleep, and rules for more tools. The [plan](PLAN.md) has the details.
 
 ## Licence
 

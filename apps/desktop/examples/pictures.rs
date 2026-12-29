@@ -32,7 +32,7 @@ fn main() {
     let mut cx = VisualTestAppContext::new(gpui_platform::current_platform(false));
     cx.update(prepare);
     let for_window = env.clone();
-    let window = cx.open_offscreen_window(size(px(1280.), px(860.)), |window, cx| cx.new(|cx| Shell::new(for_window, window, cx))).unwrap();
+    let window = cx.open_offscreen_window(size(px(1280.), px(900.)), |window, cx| cx.new(|cx| Shell::new(for_window, window, cx))).unwrap();
 
     type Pose = fn(&mut Shell, &mut Window, &mut Context<Shell>);
     let poses: &[(&str, Pose)] = &[

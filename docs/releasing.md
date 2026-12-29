@@ -30,4 +30,6 @@ packaging/macos/add-signing-secrets.sh api-key ~/Downloads/AuthKey_XXXXXXXXXX.p8
 
 The first needs a Developer ID Application certificate in your keychain, which only the Account Holder can [create](https://developer.apple.com/account/resources/certificates/add). Choose the G2 type. The second needs a team key with the Developer role, from Users and Access, then Integrations, in [App Store Connect](https://appstoreconnect.apple.com/access/integrations/api). Apple lets you download that file only once.
 
+`packaging/macos/bundle.sh` makes `Byebytes.app`. The agent is a small app of its own inside it, because macOS shows notifications only for apps. To try it here, build with `cargo build --release` and run `packaging/macos/bundle.sh target/release dist`.
+
 Windows builds are not signed yet, so Windows may warn people the first time they run one.

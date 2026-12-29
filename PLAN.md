@@ -74,7 +74,7 @@ byebytes/
 └── docs/
 ```
 
-**Main libraries** (current versions checked today): `gpui` 0.3.0, `gpui-component` 1.2.0, `rusqlite` 0.44, `tray-icon` 0.29 on macOS and Windows, `ksni` 0.4 on Linux, where it uses 4 MB instead of 79. `gpui-component` requires exactly GPUI 0.3.0, so the two are pinned and upgraded together.
+**Main libraries** (current versions checked today): `gpui` 0.3.0, `rusqlite` 0.44, `tray-icon` 0.29 on macOS and Windows, `ksni` 0.4 on Linux, where it uses 4 MB instead of 79. The few controls the window needs are its own, so that each one works with the keyboard and a screen reader.
 
 ## 4. Safety rules
 
@@ -256,6 +256,8 @@ Background agent, start at login, daily, weekly and monthly runs, hourly checks,
 Every designed screen in GPUI: Clean up, Look inside, Keep, Worktrees, Stats, Schedule, Rules, and the tray panel.
 
 **Done when:** it matches the design in dark and light, works fully by keyboard and screen reader, opens in under half a second, and stays smooth listing 100,000 items.
+
+**So far:** every page and the tray panel work, in dark and light. Tests use the window only through the keyboard and what a screen reader is told, including a real cleanup of made-up folders. On a Mac it opens in 0.16 seconds, or 1.5 with 100,000 folders in the list, and then draws a frame in half a millisecond. On Linux the tray icon has a menu but no panel, because a program there can not say where its window goes. Still to do: a try by hand with VoiceOver, Narrator and Orca, and on Windows and Linux computers with a graphics card. Not built, though designed: unticking single parts of a folder, Docker in the window, and the keep options for uncommitted work and the newest versions.
 
 ### Phase 5: Extras and the remaining stacks
 - **Sleep and restore:** strip a project to its source, then bring it back in one click. Restoring runs the project's own install scripts, so it asks the first time.
