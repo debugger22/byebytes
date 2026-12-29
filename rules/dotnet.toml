@@ -1,0 +1,41 @@
+[[rule]]
+id = "dotnet-obj"
+name = ".NET builds"
+group = "rebuild"
+folder = ["obj"]
+beside = ["*.csproj", "*.fsproj", "*.vbproj"]
+contains = ["project.assets.json", "Debug", "Release"]
+git_ignored = true
+made_by = ["dotnet"]
+restore = "dotnet build"
+
+[[rule]]
+id = "dotnet-bin"
+name = ".NET builds"
+group = "rebuild"
+folder = ["bin"]
+beside = ["*.csproj", "*.fsproj", "*.vbproj"]
+contains = ["Debug", "Release"]
+# What dotnet publish made may be the copy that was shipped.
+look_if = ["Release/publish", "Release/*/publish", "Release/*/*/publish", "Release/*.nupkg"]
+git_ignored = true
+made_by = ["dotnet"]
+restore = "dotnet build"
+
+[[rule]]
+id = "nuget-packages"
+name = "NuGet packages"
+group = "download"
+at.any = ["${NUGET_PACKAGES:-~/.nuget/packages}"]
+contains = ["*/*/.nupkg.metadata"]
+restore = "dotnet restore"
+
+[[rule]]
+id = "visual-studio-project"
+name = "Visual Studio project caches"
+group = "look"
+folder = [".vs"]
+beside = ["*.sln", "*.slnx", "CMakeLists.txt"]
+contains = ["*/v*", "slnx.sqlite", "ProjectSettings.json"]
+git_ignored = true
+restore = "Visual Studio makes it again, without your open windows and breakpoints"

@@ -1,0 +1,27 @@
+[[case]]
+rule = "vscode-cached-data"
+finds = "~/.config/Code/CachedData/0123abcd"
+files = ["~/.config/Code/CachedData/0123abcd/chrome/x"]
+
+[[case]]
+rule = "vscode-extension-downloads"
+system = "macos"
+finds = "~/Library/Application Support/Cursor/CachedExtensionVSIXs"
+files = ["~/Library/Application Support/Cursor/CachedExtensionVSIXs/ada.tool-1.2.3"]
+
+[[case]]
+rule = "jetbrains-caches"
+finds = "~/.cache/JetBrains/RustRover2026.3"
+files = ["~/.cache/JetBrains/RustRover2026.3/LocalHistory/x"]
+
+[[case]]
+rule = "homebrew-cache"
+system = "macos"
+finds = "~/Library/Caches/Homebrew"
+files = ["~/Library/Caches/Homebrew/downloads/x"]
+
+[[case]]
+rule = "scoop-cache"
+system = "windows"
+finds = "~/scoop/cache"
+files = ["~/scoop/cache/git#2.50.0#abc.7z"]

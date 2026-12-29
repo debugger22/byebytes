@@ -1,0 +1,20 @@
+[[case]]
+rule = "go-build-cache"
+finds = "~/.cache/go-build"
+files = ["~/.cache/go-build/trim.txt"]
+
+[[case]]
+rule = "go-modules"
+finds = "~/go/pkg/mod"
+files = ["~/go/pkg/mod/cache/download/x"]
+
+[[case]]
+rule = "golangci-lint-cache"
+system = "macos"
+finds = "~/Library/Caches/golangci-lint"
+files = ["~/Library/Caches/golangci-lint/trim.txt"]
+
+[[case]]
+why = "Go code that was copied into the project on purpose"
+leaves = "vendor"
+files = ["go.mod", "vendor/modules.txt"]

@@ -1,0 +1,20 @@
+[[case]]
+rule = "ruby-bundle"
+finds = "vendor/bundle"
+files = ["vendor/bundle/ruby/3.4.0/specifications/rack.gemspec"]
+also = ["Gemfile.lock"]
+
+[[case]]
+rule = "rails-cache"
+finds = "tmp/cache"
+files = ["tmp/cache/bootsnap/compile-cache-iseq/x"]
+
+[[case]]
+rule = "rbenv-versions"
+finds = "~/.rbenv/versions/3.4.1"
+files = ["~/.rbenv/versions/3.4.1/bin/ruby"]
+
+[[case]]
+why = "A cache that is really data"
+leaves = "cache"
+files = ["cache/users.db"]

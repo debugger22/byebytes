@@ -1,0 +1,49 @@
+[[rule]]
+id = "vscode-cached-data"
+name = "Editor caches"
+group = "rebuild"
+at.macos = ["~/Library/Application Support/Code/CachedData", "~/Library/Application Support/Cursor/CachedData", "~/Library/Application Support/VSCodium/CachedData", "~/Library/Application Support/Windsurf/CachedData"]
+at.linux = ["~/.config/Code/CachedData", "~/.config/Cursor/CachedData", "~/.config/VSCodium/CachedData", "~/.config/Windsurf/CachedData"]
+at.windows = ["${APPDATA}/Code/CachedData", "${APPDATA}/Cursor/CachedData", "${APPDATA}/VSCodium/CachedData", "${APPDATA}/Windsurf/CachedData"]
+each = true
+contains = ["chrome"]
+restore = "The editor makes it again when it starts"
+
+[[rule]]
+id = "vscode-extension-downloads"
+name = "Editor caches"
+group = "download"
+at.macos = ["~/Library/Application Support/Code/CachedExtensionVSIXs", "~/Library/Application Support/Cursor/CachedExtensionVSIXs", "~/Library/Application Support/VSCodium/CachedExtensionVSIXs", "~/Library/Application Support/Windsurf/CachedExtensionVSIXs"]
+at.linux = ["~/.config/Code/CachedExtensionVSIXs", "~/.config/Cursor/CachedExtensionVSIXs", "~/.config/VSCodium/CachedExtensionVSIXs", "~/.config/Windsurf/CachedExtensionVSIXs"]
+at.windows = ["${APPDATA}/Code/CachedExtensionVSIXs", "${APPDATA}/Cursor/CachedExtensionVSIXs", "${APPDATA}/VSCodium/CachedExtensionVSIXs", "${APPDATA}/Windsurf/CachedExtensionVSIXs"]
+contains = ["*.*-*"]
+restore = "Not needed. The extensions are already installed"
+
+# Shown but never removed: Local History sits among these caches, and it can not be made again.
+[[rule]]
+id = "jetbrains-caches"
+name = "JetBrains caches"
+group = "report"
+at.macos = ["~/Library/Caches/JetBrains", "~/Library/Caches/Google"]
+at.linux = ["~/.cache/JetBrains", "~/.cache/Google"]
+at.windows = ["${LOCALAPPDATA}/JetBrains", "${LOCALAPPDATA}/Google"]
+each = true
+contains = ["caches/*.dat", "LocalHistory"]
+restore = "File, then Invalidate Caches, inside the program itself"
+
+[[rule]]
+id = "homebrew-cache"
+name = "Homebrew downloads"
+group = "download"
+at.macos = ["${HOMEBREW_CACHE:-~/Library/Caches/Homebrew}"]
+at.linux = ["${HOMEBREW_CACHE:-~/.cache/Homebrew}"]
+contains = ["downloads", "api"]
+restore = "Homebrew downloads again when needed"
+
+[[rule]]
+id = "scoop-cache"
+name = "Scoop downloads"
+group = "download"
+at.windows = ["${SCOOP:-~/scoop}/cache"]
+contains = ["*#*#*"]
+restore = "Scoop downloads again when needed"

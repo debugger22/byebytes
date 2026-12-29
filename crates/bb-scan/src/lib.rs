@@ -336,6 +336,10 @@ impl<'a> Scanner<'a> {
             group = group.max(Group::Look);
             notes.push("No lockfile, so you could get different versions back".into());
         }
+        if !rule.options_in.is_empty() && path.parent().is_none_or(|p| evidence::contains(p, &rule.options_in).is_none()) {
+            group = group.max(Group::Look);
+            notes.push("The options it was made with are written down only in here".into());
+        }
         if let Some(found) = evidence::contains(&path, &rule.look_if) {
             group = group.max(Group::Look);
             notes.push(format!("It holds {found}, which you may want to keep"));

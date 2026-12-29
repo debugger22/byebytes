@@ -17,6 +17,7 @@ restore = "cargo build"            # shown to people, never run
 - **At least two kinds of evidence.** A folder's name does not count. The app refuses a rule without them.
 - **All evidence that can be checked must pass.** The only exception is `git_ignored` outside a Git repo, where the other evidence has to be enough.
 - **`pinned_by`** lists lockfiles. Without one, versions could change, so the item moves to "look".
+- **`options_in`** lists files that hold the options a build was made with. Without one beside it, removing the folder would lose them, so the item moves to "look".
 - **`look_if`** lists things inside that someone may want to keep, such as a release build. Finding one also moves the item to "look".
 - **`made_by`** names programs that make it again. A "rebuild" item is offered in one click only if one of them is installed.
 - **`tool_only`** is for things whose own tool keeps a list of them, such as simulators. Byebytes shows them and never moves them itself.
@@ -25,3 +26,5 @@ restore = "cargo build"            # shown to people, never run
 ## Tests
 
 Every rule needs a case in [`tests/`](tests) that it must find, listing only the files it needs. The tests then take each file away in turn, stop Git ignoring the folder, and track a file in it, and expect the match to stop every time. Add a look-alike case for any trap you know of. `cargo test` fails if a rule has no case.
+
+A made-up case only shows that a rule does what you meant. [`real/`](real) checks that you meant the right thing: it makes a project with the real tool, lets Byebytes remove what the tool left, and lets the tool make it again. Add a `tool_` and a `left_` function for a new rule. GitHub runs them once a week, and whenever a rule changes. A rule nobody could check this way belongs in the group "report".

@@ -1,0 +1,29 @@
+[[rule]]
+id = "ruby-bundle"
+name = "Ruby gems"
+group = "download"
+folder = ["bundle"]
+contains = ["ruby/*/specifications"]
+git_ignored = true
+pinned_by = ["Gemfile.lock"]
+restore = "bundle install"
+
+[[rule]]
+id = "rails-cache"
+name = "Rails caches"
+group = "rebuild"
+folder = ["cache"]
+contains = ["bootsnap/compile-cache*", "bootsnap/load-path-cache"]
+git_ignored = true
+made_by = ["ruby"]
+restore = "Rails makes it again when it starts"
+
+[[rule]]
+id = "rbenv-versions"
+name = "Ruby versions"
+group = "look"
+at.macos = ["${RBENV_ROOT:-~/.rbenv}/versions"]
+at.linux = ["${RBENV_ROOT:-~/.rbenv}/versions"]
+each = true
+contains = ["bin/ruby"]
+restore = "rbenv install. Gems for that version are lost"

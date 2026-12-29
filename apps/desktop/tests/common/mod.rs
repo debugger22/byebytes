@@ -5,7 +5,11 @@
 use bb_rules::RuleSet;
 use bb_scan::{Item, LeftAlone, Report, Size, Worktree};
 use byebytes_app::{shell::Env, work::Program};
-use std::{fs, path::Path, sync::Arc};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 pub const DAY: u64 = 86_400;
 
@@ -71,10 +75,15 @@ fn size(gb: f64, files: u64, days: u64) -> Size {
     Size { used: bytes, frees: bytes, files, changed: Some(bb_store::now() - days * DAY), ..Size::default() }
 }
 
+/// Written the way this system writes paths, as a real scan does.
+fn below(home: &Path, path: &str) -> PathBuf {
+    path.split('/').fold(home.to_owned(), |all, part| all.join(part))
+}
+
 pub fn report(home: &Path, rules: &RuleSet) -> Report {
     let items = FOLDERS.iter().map(|(rule, path, days, gb, files)| {
         let r = rules.rules().iter().find(|r| r.id == *rule).unwrap();
-        let path = home.join(path);
+        let path = below(home, path);
         fs::create_dir_all(&path).unwrap();
         let facts: &[&str] = match *rule {
             "rust-target" => &["Cargo.toml sits beside it", "Git ignores it", "Cargo marked it as a cache", "No program has it open"],
@@ -92,7 +101,7 @@ pub fn report(home: &Path, rules: &RuleSet) -> Report {
         }
     });
     let trees = TREES.iter().map(|(path, repo, days, gb, reasons, file)| {
-        let path = home.join(path);
+        let path = below(home, path);
         fs::create_dir_all(&path).unwrap();
         Worktree {
             branch: Some(path.file_name().unwrap().to_string_lossy().into_owned()),
@@ -112,7 +121,7 @@ pub fn report(home: &Path, rules: &RuleSet) -> Report {
     Report {
         items: items.collect(),
         worktrees: trees.collect(),
-        left_alone: left_alone.map(|(path, like, why)| LeftAlone { path: home.join(path), looked_like: like.into(), reason: why.into() }).to_vec(),
+        left_alone: left_alone.map(|(path, like, why)| LeftAlone { path: below(home, path), looked_like: like.into(), reason: why.into() }).to_vec(),
         folders_looked_at: 412_000,
         ..Report::default()
     }
@@ -140,7 +149,7 @@ fn history(env: &Env) {
     let store = env.store().unwrap();
     store.save_settings(&Settings { clean: Every::Week, unused_days: 0, ..Settings::default() }).unwrap();
     store.keep(&Keep::Path(env.home.join("work")), Until::Forever).unwrap();
-    store.keep(&Keep::Path(env.home.join("code/ferrite-next/target")), Until::NextBuild).unwrap();
+    store.keep(&Keep::Path(below(&env.home, "code/ferrite-next/target")), Until::NextBuild).unwrap();
     store.keep(&Keep::Pattern(format!("{}/code/**/*.sqlite", env.home.display())), Until::Time(bb_store::now() + 30 * DAY)).unwrap();
     drop(store);
     let db = rusqlite::Connection::open(env.file()).unwrap();
@@ -161,7 +170,7 @@ fn history(env: &Env) {
             let used = (*size * 1e9) as i64 / 30 * day;
             db.execute(
                 "INSERT INTO items (scan, path, rule, name, used, frees, changed, sure) VALUES (?1, ?2, ?3, ?3, ?4, ?4, 0, 1)",
-                rusqlite::params![scan, env.home.join(path).to_str().unwrap(), rule, used],
+                rusqlite::params![scan, below(&env.home, path).to_str().unwrap(), rule, used],
             )
             .unwrap();
         }
@@ -193,7 +202,7 @@ fn clean(db: &rusqlite::Connection, env: &Env, time: i64, free: i64, freed: i64,
         let (rule, path, _, _, files) = FOLDERS[i];
         db.execute(
             "INSERT INTO removals (cleanup, rule, name, path, device, number, files, frees, state, place, changed) VALUES (?1, ?2, ?2, ?3, '1', '1', ?4, ?5, 'removed', '', ?6)",
-            rusqlite::params![cleanup, rule, env.home.join(path).to_str().unwrap(), files as i64 * 1000, freed * share / all, time],
+            rusqlite::params![cleanup, rule, below(&env.home, path).to_str().unwrap(), files as i64 * 1000, freed * share / all, time],
         )
         .unwrap();
     }

@@ -1,0 +1,59 @@
+[[case]]
+rule = "haskell-stack-work"
+finds = ".stack-work"
+files = ["stack.yaml", ".stack-work/stack.sqlite3"]
+
+[[case]]
+rule = "haskell-cabal-build"
+finds = "dist-newstyle"
+files = ["app.cabal", "dist-newstyle/cache/plan.json"]
+
+[[case]]
+rule = "cabal-packages"
+finds = "~/.cabal/packages"
+files = ["~/.cabal/packages/hackage.haskell.org/01-index.tar"]
+
+[[case]]
+rule = "dune-build"
+finds = "_build"
+files = ["dune-project", "_build/default/main.exe"]
+
+[[case]]
+rule = "zig-cache"
+finds = ".zig-cache"
+files = ["build.zig", ".zig-cache/o/x"]
+
+[[case]]
+rule = "zig-global-cache"
+finds = "~/.cache/zig"
+files = ["~/.cache/zig/o/x"]
+
+[[case]]
+rule = "elm-stuff"
+finds = "elm-stuff"
+files = ["elm.json", "elm-stuff/0.19.1/d.dat"]
+
+[[case]]
+rule = "clojure-classpath"
+finds = ".cpcache"
+files = ["deps.edn", ".cpcache/123.basis"]
+
+[[case]]
+rule = "sbt-target"
+finds = "target"
+files = ["build.sbt", "target/scala-3.7.0/classes/x"]
+
+[[case]]
+rule = "coursier-cache"
+finds = "~/.cache/coursier/v1"
+files = ["~/.cache/coursier/v1/https/repo1.maven.org/x"]
+
+[[case]]
+rule = "julia-compiled"
+finds = "~/.julia/compiled"
+files = ["~/.julia/compiled/v1.12/x"]
+
+[[case]]
+why = "A website that Sphinx made"
+leaves = "_build"
+files = ["conf.py", "_build/html/index.html"]

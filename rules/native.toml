@@ -1,0 +1,87 @@
+# CLion keeps the options for these in its own settings, so nothing is lost.
+[[rule]]
+id = "clion-build"
+name = "C and C++ builds"
+group = "rebuild"
+folder = ["cmake-build-debug", "cmake-build-release", "cmake-build-relwithdebinfo", "cmake-build-minsizerel"]
+beside = ["CMakeLists.txt"]
+contains = ["CMakeCache.txt"]
+git_ignored = true
+made_by = ["cmake"]
+restore = "Reload the CMake project, and build"
+
+[[rule]]
+id = "cmake-build"
+name = "C and C++ builds"
+group = "rebuild"
+folder = ["build", "_build", "out", "Build", "build-debug", "build-release", "builddir"]
+beside = ["CMakeLists.txt"]
+contains = ["CMakeCache.txt", "*/CMakeCache.txt", "build/*/CMakeCache.txt"]
+# Without presets, the options you chose are written down only inside this folder.
+options_in = ["CMakePresets.json", "CMakeUserPresets.json"]
+git_ignored = true
+made_by = ["cmake"]
+restore = "cmake -B build, with the options you used before, then cmake --build build"
+
+[[rule]]
+id = "meson-build"
+name = "C and C++ builds"
+group = "look"
+folder = ["build", "_build", "builddir", "buildDir"]
+beside = ["meson.build"]
+contains = ["meson-private"]
+git_ignored = true
+made_by = ["meson"]
+restore = "meson setup, with the options you used before"
+
+[[rule]]
+id = "ccache"
+name = "Compiler caches"
+group = "rebuild"
+at.macos = ["${CCACHE_DIR:-~/Library/Caches/ccache}"]
+at.linux = ["${CCACHE_DIR:-~/.cache/ccache}"]
+at.windows = ["${LOCALAPPDATA}/ccache"]
+contains = ["*/stats", "*/*/stats"]
+# Older versions keep their settings in here.
+look_if = ["ccache.conf"]
+made_by = ["ccache"]
+restore = "ccache fills it again as you build"
+
+[[rule]]
+id = "vcpkg-binaries"
+name = "Compiler caches"
+group = "rebuild"
+at.macos = ["~/.cache/vcpkg/archives"]
+at.linux = ["~/.cache/vcpkg/archives"]
+at.windows = ["${LOCALAPPDATA}/vcpkg/archives"]
+contains = ["*/*.zip"]
+made_by = ["vcpkg", "cmake"]
+restore = "vcpkg builds packages again when needed. Large ones take a while"
+
+[[rule]]
+id = "vcpkg-buildtrees"
+name = "C and C++ builds"
+group = "rebuild"
+folder = ["buildtrees"]
+beside = [".vcpkg-root"]
+contains = ["*/*.log", "detect_compiler"]
+git_ignored = true
+restore = "vcpkg install"
+
+[[rule]]
+id = "conan-packages"
+name = "Conan packages"
+group = "look"
+at.any = ["${CONAN_HOME:-~/.conan2}/p"]
+contains = ["cache.sqlite3"]
+restore = "conan install. Packages you made yourself are lost"
+
+[[rule]]
+id = "bazel-output"
+name = "Bazel output"
+group = "rebuild"
+at.macos = ["~/Library/Caches/bazel"]
+at.linux = ["~/.cache/bazel"]
+contains = ["_bazel_*/install", "_bazel_*/cache"]
+made_by = ["bazel", "bazelisk"]
+restore = "bazel build"

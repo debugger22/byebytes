@@ -1,0 +1,115 @@
+[[rule]]
+id = "haskell-stack-work"
+name = "Haskell builds"
+group = "rebuild"
+folder = [".stack-work"]
+beside = ["stack.yaml", "package.yaml", "*.cabal"]
+contains = ["dist", "install", "stack.sqlite3"]
+git_ignored = true
+made_by = ["stack"]
+restore = "stack build"
+
+[[rule]]
+id = "haskell-cabal-build"
+name = "Haskell builds"
+group = "rebuild"
+folder = ["dist-newstyle"]
+beside = ["*.cabal", "cabal.project"]
+contains = ["cache/plan.json"]
+git_ignored = true
+made_by = ["cabal"]
+restore = "cabal build"
+
+[[rule]]
+id = "cabal-packages"
+name = "Haskell packages"
+group = "download"
+at.macos = ["~/.cabal/packages", "~/.cache/cabal/packages"]
+at.linux = ["~/.cabal/packages", "~/.cache/cabal/packages"]
+contains = ["hackage.haskell.org"]
+restore = "cabal update, and cabal downloads packages again when needed"
+
+[[rule]]
+id = "dune-build"
+name = "OCaml builds"
+group = "rebuild"
+folder = ["_build"]
+beside = ["dune-project"]
+contains = ["default", "log"]
+git_ignored = true
+made_by = ["dune", "opam"]
+restore = "dune build"
+
+[[rule]]
+id = "zig-cache"
+name = "Zig builds"
+group = "rebuild"
+folder = [".zig-cache", "zig-cache"]
+beside = ["build.zig"]
+contains = ["o", "z", "h", "c"]
+git_ignored = true
+made_by = ["zig"]
+restore = "zig build"
+
+[[rule]]
+id = "zig-global-cache"
+name = "Zig builds"
+group = "rebuild"
+at.macos = ["${ZIG_GLOBAL_CACHE_DIR:-~/.cache/zig}"]
+at.linux = ["${ZIG_GLOBAL_CACHE_DIR:-~/.cache/zig}"]
+at.windows = ["${LOCALAPPDATA}/zig"]
+contains = ["o", "z", "p"]
+made_by = ["zig"]
+restore = "zig build. Packages are downloaded again"
+
+[[rule]]
+id = "elm-stuff"
+name = "Elm builds"
+group = "rebuild"
+folder = ["elm-stuff"]
+beside = ["elm.json"]
+contains = ["0.*"]
+git_ignored = true
+made_by = ["elm", "node", "npx"]
+restore = "elm make"
+
+[[rule]]
+id = "clojure-classpath"
+name = "Clojure caches"
+group = "rebuild"
+folder = [".cpcache"]
+beside = ["deps.edn"]
+contains = ["*.basis", "*.cp"]
+git_ignored = true
+made_by = ["clojure", "clj"]
+restore = "Clojure makes it again on its next run"
+
+[[rule]]
+id = "sbt-target"
+name = "Scala builds"
+group = "rebuild"
+folder = ["target"]
+beside = ["build.sbt"]
+contains = ["scala-*", "out", "streams", "global-logging"]
+git_ignored = true
+made_by = ["sbt"]
+restore = "sbt compile"
+
+[[rule]]
+id = "coursier-cache"
+name = "Scala packages"
+group = "download"
+at.macos = ["~/Library/Caches/Coursier/v1"]
+at.linux = ["~/.cache/coursier/v1"]
+at.windows = ["${LOCALAPPDATA}/Coursier/Cache/v1"]
+contains = ["https"]
+restore = "sbt downloads packages again when needed"
+
+[[rule]]
+id = "julia-compiled"
+name = "Julia caches"
+group = "rebuild"
+at.any = ["~/.julia/compiled"]
+contains = ["v1.*"]
+made_by = ["julia"]
+restore = "Julia compiles packages again when you load them"

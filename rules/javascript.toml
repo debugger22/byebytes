@@ -109,3 +109,81 @@ at.linux = ["${NVM_DIR:-~/.nvm}/versions/node"]
 each = true
 contains = ["bin/node"]
 restore = "nvm install. Global packages for that version are lost"
+
+[[rule]]
+id = "nx-cache"
+name = "Web framework output"
+group = "rebuild"
+folder = [".nx"]
+beside = ["nx.json"]
+contains = ["cache", "workspace-data"]
+git_ignored = true
+made_by = ["node", "bun"]
+restore = "nx build"
+
+[[rule]]
+id = "wrangler"
+name = "Web framework output"
+group = "rebuild"
+folder = [".wrangler"]
+beside = ["wrangler.toml", "wrangler.json", "wrangler.jsonc"]
+contains = ["tmp", "state", "deploy"]
+# Databases and files that your app made while you tried it here.
+look_if = ["state"]
+git_ignored = true
+made_by = ["node", "bun"]
+restore = "wrangler dev"
+
+[[rule]]
+id = "yarn-berry-cache"
+name = "JavaScript package caches"
+group = "download"
+at.macos = ["~/.yarn/berry/cache"]
+at.linux = ["~/.yarn/berry/cache"]
+at.windows = ["${LOCALAPPDATA}/Yarn/Berry/cache"]
+contains = ["*.zip"]
+restore = "Yarn downloads packages again when needed"
+
+[[rule]]
+id = "deno-cache"
+name = "JavaScript package caches"
+group = "download"
+at.macos = ["${DENO_DIR:-~/Library/Caches/deno}"]
+at.linux = ["${DENO_DIR:-~/.cache/deno}"]
+at.windows = ["${LOCALAPPDATA}/deno"]
+contains = ["remote", "npm", "deps", "gen"]
+# What your programs saved with localStorage or Deno KV.
+look_if = ["location_data"]
+restore = "Deno downloads packages again when needed"
+
+[[rule]]
+id = "cypress-browsers"
+name = "Test browsers"
+group = "download"
+at.macos = ["~/Library/Caches/Cypress"]
+at.linux = ["~/.cache/Cypress"]
+at.windows = ["${LOCALAPPDATA}/Cypress/Cache"]
+each = true
+contains = ["Cypress", "Cypress.app"]
+restore = "npx cypress install"
+
+[[rule]]
+id = "fnm-versions"
+name = "Node versions"
+group = "look"
+at.macos = ["~/.local/share/fnm/node-versions", "~/Library/Application Support/fnm/node-versions"]
+at.linux = ["~/.local/share/fnm/node-versions"]
+at.windows = ["${APPDATA}/fnm/node-versions"]
+each = true
+contains = ["installation"]
+restore = "fnm install. Global packages for that version are lost"
+
+[[rule]]
+id = "mise-versions"
+name = "Tool versions"
+group = "look"
+at.macos = ["${MISE_DATA_DIR:-~/.local/share/mise}/installs"]
+at.linux = ["${MISE_DATA_DIR:-~/.local/share/mise}/installs"]
+each = true
+contains = ["*/bin", "*/*/bin"]
+restore = "mise install"

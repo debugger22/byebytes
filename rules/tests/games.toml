@@ -1,0 +1,24 @@
+[[case]]
+rule = "godot-imports"
+finds = ".godot/imported"
+files = [".godot/uid_cache.bin", ".godot/imported/icon.svg-1.ctex"]
+
+[[case]]
+rule = "unity-library"
+finds = "Library"
+files = ["ProjectSettings/ProjectVersion.txt", "Library/ArtifactDB"]
+
+[[case]]
+rule = "unreal-intermediate"
+finds = "Intermediate"
+files = ["Game.uproject"]
+
+[[case]]
+why = "Photos someone imported"
+leaves = "imported"
+files = ["imported/photo.jpg"]
+
+[[case]]
+why = "A folder of books"
+leaves = "Library"
+files = ["Library/PackageCache/x"]

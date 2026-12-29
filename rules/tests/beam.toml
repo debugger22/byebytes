@@ -1,0 +1,32 @@
+[[case]]
+rule = "mix-build"
+finds = "_build"
+files = ["mix.exs", "_build/dev/lib/x"]
+
+[[case]]
+rule = "mix-build"
+finds = "_build"
+files = ["mix.exs", "_build/prod/lib/x"]
+also = ["_build/prod/rel/app/bin/app"]
+look = true
+
+[[case]]
+rule = "mix-deps"
+finds = "deps"
+files = ["mix.exs", "deps/jason/hex_metadata.config"]
+also = ["mix.lock"]
+
+[[case]]
+rule = "rebar-build"
+finds = "_build"
+files = ["rebar.config", "_build/default/lib/x"]
+
+[[case]]
+rule = "hex-packages"
+finds = "~/.hex/packages"
+files = ["~/.hex/packages/hexpm/jason-1.4.4.tar"]
+
+[[case]]
+why = "A folder of C libraries"
+leaves = "deps"
+files = ["Makefile", "deps/zlib/zlib.h"]

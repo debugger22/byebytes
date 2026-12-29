@@ -1,0 +1,31 @@
+[[case]]
+rule = "dotnet-obj"
+finds = "src/obj"
+files = ["src/App.csproj", "src/obj/project.assets.json"]
+
+[[case]]
+rule = "dotnet-bin"
+finds = "src/bin"
+files = ["src/App.fsproj", "src/bin/Debug/net10.0/App.dll"]
+
+[[case]]
+rule = "dotnet-bin"
+finds = "bin"
+files = ["App.csproj", "bin/Release/net10.0/publish/App.dll"]
+look = true
+
+[[case]]
+rule = "nuget-packages"
+finds = "~/.nuget/packages"
+files = ["~/.nuget/packages/newtonsoft.json/13.0.3/.nupkg.metadata"]
+
+[[case]]
+rule = "visual-studio-project"
+finds = ".vs"
+files = ["App.sln", ".vs/App/v17/.suo"]
+look = true
+
+[[case]]
+why = "A folder of scripts beside a .NET project"
+leaves = "bin"
+files = ["App.csproj", "bin/deploy.sh"]

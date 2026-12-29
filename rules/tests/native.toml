@@ -1,0 +1,53 @@
+[[case]]
+rule = "clion-build"
+finds = "cmake-build-debug"
+files = ["CMakeLists.txt", "cmake-build-debug/CMakeCache.txt"]
+
+[[case]]
+rule = "cmake-build"
+finds = "build"
+files = ["CMakeLists.txt", "build/CMakeCache.txt"]
+also = ["CMakePresets.json"]
+
+[[case]]
+rule = "cmake-build"
+finds = "_build"
+files = ["CMakeLists.txt", "_build/CMakeCache.txt"]
+look = true
+
+[[case]]
+rule = "meson-build"
+finds = "builddir"
+files = ["meson.build", "builddir/meson-private/build.dat"]
+look = true
+
+[[case]]
+rule = "ccache"
+finds = "~/.cache/ccache"
+files = ["~/.cache/ccache/0/stats"]
+
+[[case]]
+rule = "vcpkg-binaries"
+system = "windows"
+finds = "~/AppData/Local/vcpkg/archives"
+files = ["~/AppData/Local/vcpkg/archives/ab/abc.zip"]
+
+[[case]]
+rule = "vcpkg-buildtrees"
+finds = "buildtrees"
+files = [".vcpkg-root", "buildtrees/zlib/config-x64-linux-out.log"]
+
+[[case]]
+rule = "conan-packages"
+finds = "~/.conan2/p"
+files = ["~/.conan2/p/cache.sqlite3"]
+
+[[case]]
+rule = "bazel-output"
+finds = "~/.cache/bazel"
+files = ["~/.cache/bazel/_bazel_ada/install/x"]
+
+[[case]]
+why = "A source folder that is called build"
+leaves = "build"
+files = ["CMakeLists.txt", "build/CMakeLists.txt", "build/helpers.cmake"]

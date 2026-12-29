@@ -35,3 +35,38 @@ files = ["~/.ollama/models/manifests/x"]
 why = "A folder of settings that is called env"
 leaves = "env"
 files = ["requirements.txt", "env/production.env"]
+
+[[case]]
+rule = "poetry-cache"
+finds = "~/.cache/pypoetry/cache"
+files = ["~/.cache/pypoetry/cache/repositories/x"]
+
+[[case]]
+rule = "poetry-environments"
+finds = "~/.cache/pypoetry/virtualenvs/app-abc-py3.13"
+files = ["~/.cache/pypoetry/virtualenvs/app-abc-py3.13/pyvenv.cfg"]
+
+[[case]]
+rule = "pre-commit"
+finds = "~/.cache/pre-commit"
+files = ["~/.cache/pre-commit/db.db"]
+
+[[case]]
+rule = "conda-packages"
+finds = "~/miniforge3/pkgs"
+files = ["~/miniforge3/pkgs/zlib-1.3/info/index.json"]
+
+[[case]]
+rule = "conda-environments"
+finds = "~/miniforge3/envs/science"
+files = ["~/miniforge3/envs/science/conda-meta/history"]
+
+[[case]]
+rule = "torch-hub"
+finds = "~/.cache/torch/hub"
+files = ["~/.cache/torch/hub/checkpoints/x.pth"]
+
+[[case]]
+rule = "lm-studio-models"
+finds = "~/.lmstudio/models"
+files = ["~/.lmstudio/models/ada/llama/x.gguf"]

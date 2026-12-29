@@ -1,0 +1,31 @@
+[[rule]]
+id = "godot-imports"
+name = "Godot imports"
+group = "rebuild"
+folder = ["imported"]
+beside = ["uid_cache.bin", "global_script_class_cache.cfg", "scene_groups_cache.cfg"]
+contains = ["*.md5", "*.ctex"]
+git_ignored = true
+made_by = ["godot", "godot4"]
+restore = "Godot imports them again when you open the project"
+
+# Shown but never removed: nobody has checked these two against the real engine yet, and it needs
+# a licence to run. A large project also takes hours to import again.
+[[rule]]
+id = "unity-library"
+name = "Unity imports"
+group = "report"
+folder = ["Library"]
+beside = ["ProjectSettings"]
+contains = ["PackageCache", "ArtifactDB", "ScriptAssemblies"]
+git_ignored = true
+restore = "Unity imports everything again when you open the project. That can take hours"
+
+[[rule]]
+id = "unreal-intermediate"
+name = "Unreal builds"
+group = "report"
+folder = ["Intermediate", "DerivedDataCache"]
+beside = ["*.uproject"]
+git_ignored = true
+restore = "Unreal makes it again when you open and build the project. That can take hours"

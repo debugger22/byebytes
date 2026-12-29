@@ -33,3 +33,8 @@ files = ["pom.xml", "target/classes/A.class"]
 why = "A module that is called target"
 leaves = "src/target"
 files = ["Cargo.toml", "src/target/mod.rs"]
+
+[[case]]
+rule = "sccache"
+finds = "~/.cache/sccache"
+files = ["~/.cache/sccache/a/b/c/abc"]

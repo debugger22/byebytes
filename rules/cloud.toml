@@ -8,3 +8,48 @@ contains = ["providers", "modules"]
 git_ignored = true
 pinned_by = [".terraform.lock.hcl"]
 restore = "terraform init, with the same backend options as before"
+
+[[rule]]
+id = "cdk-out"
+name = "AWS CDK output"
+group = "rebuild"
+folder = ["cdk.out"]
+beside = ["cdk.json"]
+contains = ["manifest.json"]
+git_ignored = true
+made_by = ["cdk", "node", "npx"]
+restore = "cdk synth"
+
+[[rule]]
+id = "pulumi-plugins"
+name = "Pulumi plugins"
+group = "download"
+at.any = ["${PULUMI_HOME:-~/.pulumi}/plugins"]
+contains = ["resource-*"]
+restore = "Pulumi downloads them again when a stack needs them"
+
+[[rule]]
+id = "helm-cache"
+name = "Helm downloads"
+group = "download"
+at.macos = ["~/Library/Caches/helm/repository"]
+at.linux = ["~/.cache/helm/repository"]
+at.windows = ["${TEMP}/helm/repository"]
+contains = ["*.yaml", "*.tgz"]
+restore = "helm repo update"
+
+[[rule]]
+id = "minikube-cache"
+name = "Minikube downloads"
+group = "download"
+at.any = ["${MINIKUBE_HOME:-~/.minikube}/cache"]
+contains = ["preloaded-tarball", "kic", "iso", "images", "linux"]
+restore = "minikube start downloads what it needs"
+
+# Shown but never removed: your work may be inside these machines.
+[[rule]]
+id = "virtual-machines"
+name = "Virtual machines"
+group = "report"
+at.any = ["~/.lima", "~/.colima", "~/.vagrant.d/boxes"]
+restore = "Remove them with limactl, colima or vagrant"

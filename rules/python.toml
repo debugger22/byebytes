@@ -55,3 +55,69 @@ group = "look"
 at.any = ["${OLLAMA_MODELS:-~/.ollama/models}"]
 contains = ["manifests"]
 restore = "ollama pull. Models you made yourself are lost"
+
+[[rule]]
+id = "poetry-cache"
+name = "Python package caches"
+group = "download"
+at.macos = ["~/Library/Caches/pypoetry/cache"]
+at.linux = ["~/.cache/pypoetry/cache"]
+at.windows = ["${LOCALAPPDATA}/pypoetry/Cache/cache"]
+contains = ["repositories"]
+restore = "Poetry downloads packages again when needed"
+
+[[rule]]
+id = "poetry-environments"
+name = "Python environments"
+group = "look"
+at.macos = ["~/Library/Caches/pypoetry/virtualenvs"]
+at.linux = ["~/.cache/pypoetry/virtualenvs"]
+at.windows = ["${LOCALAPPDATA}/pypoetry/Cache/virtualenvs"]
+each = true
+contains = ["pyvenv.cfg"]
+restore = "poetry install, in the project it belongs to"
+
+[[rule]]
+id = "pre-commit"
+name = "Python tool caches"
+group = "download"
+at.any = ["${PRE_COMMIT_HOME:-~/.cache/pre-commit}"]
+contains = ["db.db"]
+repos_inside = true
+restore = "pre-commit downloads its hooks again on the next commit"
+
+[[rule]]
+id = "conda-packages"
+name = "Conda packages"
+group = "download"
+at.macos = ["~/miniconda3/pkgs", "~/anaconda3/pkgs", "~/miniforge3/pkgs", "~/.conda/pkgs", "~/micromamba/pkgs"]
+at.linux = ["~/miniconda3/pkgs", "~/anaconda3/pkgs", "~/miniforge3/pkgs", "~/.conda/pkgs", "~/micromamba/pkgs"]
+at.windows = ["~/miniconda3/pkgs", "~/anaconda3/pkgs", "~/miniforge3/pkgs", "~/.conda/pkgs", "~/micromamba/pkgs"]
+contains = ["*/info/index.json"]
+restore = "Conda downloads packages again when needed"
+
+[[rule]]
+id = "conda-environments"
+name = "Python environments"
+group = "look"
+at.any = ["~/miniconda3/envs", "~/anaconda3/envs", "~/miniforge3/envs", "~/.conda/envs", "~/micromamba/envs"]
+each = true
+contains = ["conda-meta/history"]
+restore = "conda env create, if you have its environment.yml"
+
+[[rule]]
+id = "torch-hub"
+name = "AI models"
+group = "look"
+at.any = ["${TORCH_HOME:-~/.cache/torch}/hub"]
+contains = ["checkpoints", "trusted_list"]
+restore = "PyTorch downloads models again when a program asks for them"
+
+# Shown but never removed: nobody has checked this against the real program yet.
+[[rule]]
+id = "lm-studio-models"
+name = "AI models"
+group = "report"
+at.any = ["~/.lmstudio/models", "~/.cache/lm-studio/models"]
+contains = ["*/*/*.gguf", "*/*/*.safetensors"]
+restore = "Remove models inside LM Studio"

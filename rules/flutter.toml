@@ -1,0 +1,33 @@
+[[rule]]
+id = "flutter-build"
+name = "Flutter builds"
+group = "rebuild"
+folder = ["build"]
+beside = ["pubspec.yaml"]
+contains = [".last_build_id", "flutter_assets", "unit_test_assets", "test_cache", "native_assets", "app", "web", "ios", "macos", "linux", "windows"]
+# Builds for the app stores, and the symbols needed to read their crash reports.
+look_if = ["app/outputs/bundle/*elease", "app/outputs/flutter-apk/*release*.apk", "app/outputs/apk/*elease", "ios/ipa", "ios/archive", "macos/Build/Products/Release", "windows/*/runner/Release", "linux/*/release/bundle"]
+git_ignored = true
+made_by = ["flutter"]
+restore = "flutter run, or flutter build"
+
+[[rule]]
+id = "dart-tool"
+name = "Flutter builds"
+group = "rebuild"
+folder = [".dart_tool"]
+beside = ["pubspec.yaml"]
+contains = ["package_config.json"]
+git_ignored = true
+made_by = ["flutter", "dart"]
+restore = "flutter pub get, or dart pub get"
+
+[[rule]]
+id = "pub-cache"
+name = "Dart packages"
+group = "download"
+at.macos = ["${PUB_CACHE:-~/.pub-cache}/hosted"]
+at.linux = ["${PUB_CACHE:-~/.pub-cache}/hosted"]
+at.windows = ["${LOCALAPPDATA}/Pub/Cache/hosted"]
+contains = ["pub.dev"]
+restore = "flutter pub get. Tools you installed for everything may need dart pub cache repair"

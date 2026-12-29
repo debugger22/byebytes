@@ -1,0 +1,49 @@
+name: Real tools
+
+# Every rule against the tool it is about: make a project, let Byebytes remove what it left, and
+# make it again. Tools change, so this also runs once a week.
+on:
+  push:
+    branches: [master]
+    paths: ["rules/**", ".github/workflows/real-tools.yml"]
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-tools-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Linux: Go, .NET, C", os: ubuntu-24.04, tools: go golangci dotnet cmake meson ccache sccache bazel vcpkg conan }
+          - { name: "Linux: Ruby, PHP, cloud", os: ubuntu-24.04, tools: ruby rbenv composer helm pulumi minikube terraform }
+          - { name: "Linux: JavaScript", os: ubuntu-24.04, tools: npm next frameworks yarn berry pnpm bun deno elm nx wrangler cdk node_versions browsers }
+          - { name: "Linux: Python and AI", os: ubuntu-24.04, tools: python poetry uv precommit conda models ollama }
+          - { name: "Linux: other languages", os: ubuntu-24.04, tools: elixir rebar stack cabal dune zig clojure scala julia godot }
+          - { name: "Linux: Java and Android", os: ubuntu-24.04, tools: gradle maven konan android }
+          - { name: "Linux: Flutter, Rust, editors", os: ubuntu-24.04, tools: flutter rust rust_shared vscode homebrew }
+          - { name: "macOS", os: macos-15-intel, tools: go golangci dotnet cmake ccache zig npm yarn pnpm bun deno browsers composer python poetry uv helm homebrew }
+          - { name: "macOS: Apple", os: macos-15-intel, tools: swift xcode cocoapods }
+          - { name: "Windows", os: windows-2025, tools: go dotnet visualstudio npm yarn berry pnpm bun deno browsers composer python poetry uv scoop }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo build --locked --package byebytes
+      - run: rules/real/check.sh target/debug/byebytes ${{ matrix.tools }}
+        env:
+          BYEBYTES_THROWAWAY: "yes"

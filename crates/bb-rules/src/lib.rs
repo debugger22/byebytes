@@ -68,6 +68,10 @@ pub struct Rule {
     /// Without one of these here or in a parent folder, versions could change, so the group becomes Look.
     #[serde(default)]
     pub pinned_by: Vec<String>,
+    /// Without one of these beside it, the options it was made with are written down only inside the
+    /// folder, so the group becomes Look.
+    #[serde(default)]
+    pub options_in: Vec<String>,
     /// Things inside that someone may want to keep. Finding one makes the group Look.
     #[serde(default)]
     pub look_if: Vec<String>,
@@ -128,6 +132,16 @@ pub struct RuleSet {
 
 /// The rules that ship inside the app, so it works without a network.
 const BUILT_IN: &[(&str, &str, &str)] = &[
+    ("beam.toml", "Elixir and Erlang", include_str!("../../../rules/beam.toml")),
+    ("dotnet.toml", ".NET", include_str!("../../../rules/dotnet.toml")),
+    ("editors.toml", "Editors and package managers", include_str!("../../../rules/editors.toml")),
+    ("flutter.toml", "Flutter and Dart", include_str!("../../../rules/flutter.toml")),
+    ("games.toml", "Game engines", include_str!("../../../rules/games.toml")),
+    ("go.toml", "Go", include_str!("../../../rules/go.toml")),
+    ("languages.toml", "Haskell, OCaml, Scala, Zig and others", include_str!("../../../rules/languages.toml")),
+    ("native.toml", "C and C++", include_str!("../../../rules/native.toml")),
+    ("php.toml", "PHP", include_str!("../../../rules/php.toml")),
+    ("ruby.toml", "Ruby", include_str!("../../../rules/ruby.toml")),
     ("agents.toml", "Git and agents", include_str!("../../../rules/agents.toml")),
     ("android.toml", "Android, Java and Kotlin", include_str!("../../../rules/android.toml")),
     ("apple.toml", "Apple", include_str!("../../../rules/apple.toml")),

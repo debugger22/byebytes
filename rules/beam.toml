@@ -1,0 +1,43 @@
+[[rule]]
+id = "mix-build"
+name = "Elixir and Erlang builds"
+group = "rebuild"
+folder = ["_build"]
+beside = ["mix.exs"]
+contains = ["*/lib"]
+# A release you may have shipped.
+look_if = ["*/rel"]
+git_ignored = true
+made_by = ["mix"]
+restore = "mix compile"
+
+[[rule]]
+id = "mix-deps"
+name = "Elixir packages"
+group = "download"
+folder = ["deps"]
+beside = ["mix.exs"]
+contains = ["*/hex_metadata.config", "*/mix.exs", "*/rebar.config"]
+git_ignored = true
+pinned_by = ["mix.lock"]
+restore = "mix deps.get"
+
+[[rule]]
+id = "rebar-build"
+name = "Elixir and Erlang builds"
+group = "rebuild"
+folder = ["_build"]
+beside = ["rebar.config"]
+contains = ["*/lib"]
+look_if = ["*/rel"]
+git_ignored = true
+made_by = ["rebar3"]
+restore = "rebar3 compile"
+
+[[rule]]
+id = "hex-packages"
+name = "Elixir packages"
+group = "download"
+at.any = ["${HEX_HOME:-~/.hex}/packages"]
+contains = ["*/*.tar"]
+restore = "mix deps.get"

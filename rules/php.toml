@@ -1,0 +1,20 @@
+[[rule]]
+id = "composer-vendor"
+name = "PHP packages"
+group = "download"
+folder = ["vendor"]
+beside = ["composer.json"]
+contains = ["composer/installed.json"]
+git_ignored = true
+pinned_by = ["composer.lock"]
+restore = "composer install"
+
+[[rule]]
+id = "composer-cache"
+name = "PHP packages"
+group = "download"
+at.macos = ["~/Library/Caches/composer"]
+at.linux = ["~/.cache/composer"]
+at.windows = ["${LOCALAPPDATA}/Composer"]
+contains = ["files", "repo"]
+restore = "Composer downloads packages again when needed"

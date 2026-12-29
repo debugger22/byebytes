@@ -8,3 +8,28 @@ also = ["infra/.terraform.lock.hcl"]
 why = "Local state is the only record of what was built, so it is never a match"
 leaves = "infra/terraform.tfstate.d"
 files = ["infra/main.tf", "infra/terraform.tfstate.d/production/terraform.tfstate"]
+
+[[case]]
+rule = "cdk-out"
+finds = "cdk.out"
+files = ["cdk.json", "cdk.out/manifest.json"]
+
+[[case]]
+rule = "pulumi-plugins"
+finds = "~/.pulumi/plugins"
+files = ["~/.pulumi/plugins/resource-aws-v7.0.0/x"]
+
+[[case]]
+rule = "helm-cache"
+finds = "~/.cache/helm/repository"
+files = ["~/.cache/helm/repository/stable-index.yaml"]
+
+[[case]]
+rule = "minikube-cache"
+finds = "~/.minikube/cache"
+files = ["~/.minikube/cache/kic/x"]
+
+[[case]]
+rule = "virtual-machines"
+finds = "~/.colima"
+files = []

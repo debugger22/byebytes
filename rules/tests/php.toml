@@ -1,0 +1,15 @@
+[[case]]
+rule = "composer-vendor"
+finds = "vendor"
+files = ["composer.json", "vendor/composer/installed.json"]
+also = ["composer.lock"]
+
+[[case]]
+rule = "composer-cache"
+finds = "~/.cache/composer"
+files = ["~/.cache/composer/files/x"]
+
+[[case]]
+why = "Libraries that were put there by hand"
+leaves = "vendor"
+files = ["composer.json", "vendor/bootstrap/bootstrap.css"]

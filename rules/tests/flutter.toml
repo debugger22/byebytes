@@ -1,0 +1,20 @@
+[[case]]
+rule = "flutter-build"
+finds = "build"
+files = ["pubspec.yaml", "build/.last_build_id"]
+
+[[case]]
+rule = "flutter-build"
+finds = "app/build"
+files = ["app/pubspec.yaml", "app/build/app/outputs/bundle/release/app-release.aab"]
+look = true
+
+[[case]]
+rule = "dart-tool"
+finds = ".dart_tool"
+files = ["pubspec.yaml", ".dart_tool/package_config.json"]
+
+[[case]]
+rule = "pub-cache"
+finds = "~/.pub-cache/hosted"
+files = ["~/.pub-cache/hosted/pub.dev/x"]

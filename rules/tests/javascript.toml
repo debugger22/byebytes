@@ -83,3 +83,44 @@ why = "A package.json that cannot be read proves nothing"
 leaves = "out"
 files = ["package.json", "out/x"]
 text = { "package.json" = "not json" }
+
+[[case]]
+rule = "nx-cache"
+finds = ".nx"
+files = ["nx.json", ".nx/cache/x"]
+
+[[case]]
+rule = "wrangler"
+finds = ".wrangler"
+files = ["wrangler.jsonc", ".wrangler/tmp/x"]
+
+[[case]]
+rule = "wrangler"
+finds = ".wrangler"
+files = ["wrangler.toml", ".wrangler/state/v3/d1/x.sqlite"]
+look = true
+
+[[case]]
+rule = "yarn-berry-cache"
+finds = "~/.yarn/berry/cache"
+files = ["~/.yarn/berry/cache/react-npm-19.0.0-abc.zip"]
+
+[[case]]
+rule = "deno-cache"
+finds = "~/.cache/deno"
+files = ["~/.cache/deno/npm/x"]
+
+[[case]]
+rule = "cypress-browsers"
+finds = "~/.cache/Cypress/15.0.0"
+files = ["~/.cache/Cypress/15.0.0/Cypress/x"]
+
+[[case]]
+rule = "fnm-versions"
+finds = "~/.local/share/fnm/node-versions/v24.0.0"
+files = ["~/.local/share/fnm/node-versions/v24.0.0/installation/bin/node"]
+
+[[case]]
+rule = "mise-versions"
+finds = "~/.local/share/mise/installs/node"
+files = ["~/.local/share/mise/installs/node/24.0.0/bin/node"]

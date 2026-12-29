@@ -1,0 +1,29 @@
+[[rule]]
+id = "go-build-cache"
+name = "Go build cache"
+group = "rebuild"
+at.macos = ["${GOCACHE:-~/Library/Caches/go-build}"]
+at.linux = ["${GOCACHE:-~/.cache/go-build}"]
+at.windows = ["${LOCALAPPDATA}/go-build"]
+contains = ["trim.txt"]
+made_by = ["go"]
+restore = "go build. The first build of each project is slow"
+
+[[rule]]
+id = "go-modules"
+name = "Go modules"
+group = "download"
+at.any = ["${GOPATH:-~/go}/pkg/mod"]
+contains = ["cache/download"]
+restore = "Go downloads modules again when a build needs them"
+
+[[rule]]
+id = "golangci-lint-cache"
+name = "Go build cache"
+group = "rebuild"
+at.macos = ["~/Library/Caches/golangci-lint"]
+at.linux = ["~/.cache/golangci-lint"]
+at.windows = ["${LOCALAPPDATA}/golangci-lint"]
+contains = ["trim.txt"]
+made_by = ["golangci-lint"]
+restore = "golangci-lint makes it again on its next run"

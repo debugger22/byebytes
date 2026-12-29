@@ -42,3 +42,14 @@ at.any = ["${RUSTUP_HOME:-~/.rustup}/toolchains"]
 each = true
 contains = ["bin/rustc", "bin/rustc.exe"]
 restore = "rustup toolchain install"
+
+[[rule]]
+id = "sccache"
+name = "Compiler caches"
+group = "rebuild"
+at.macos = ["${SCCACHE_DIR:-~/Library/Caches/Mozilla.sccache}"]
+at.linux = ["${SCCACHE_DIR:-~/.cache/sccache}"]
+at.windows = ["${LOCALAPPDATA}/Mozilla/sccache/cache"]
+contains = ["*/*/*/*", "preprocessor"]
+made_by = ["sccache"]
+restore = "sccache fills it again as you build"
