@@ -732,6 +732,8 @@ tool_vscode() {
   fi
   # The window has to open once. It stays open, so it is closed from here.
   timeout 40 xvfb-run -a code --no-sandbox --disable-gpu --wait . || true
+  # It downloads nothing if the extension is still there from the first time.
+  code --uninstall-extension editorconfig.editorconfig || true
   code --install-extension editorconfig.editorconfig --force
 }
 left_vscode() {
@@ -741,7 +743,11 @@ left_vscode() {
 
 tool_homebrew() {
   project homebrew
-  command -v brew || ln -s /home/linuxbrew/.linuxbrew/bin/brew "$work/bin/brew"
+  # Not a link, because brew looks for the rest of itself beside the name it was started with.
+  if ! command -v brew; then
+    printf '#!/bin/sh\nexec /home/linuxbrew/.linuxbrew/bin/brew "$@"\n' > "$work/bin/brew"
+    chmod +x "$work/bin/brew"
+  fi
   brew fetch --force jq
 }
 left_homebrew() { has homebrew-cache "$cache/Homebrew"; }

@@ -10,6 +10,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 #[derive(Clone, Deserialize)]
@@ -154,6 +155,50 @@ fn outside_git_the_other_evidence_must_be_enough() {
     }
     let found = scan(&base.join("home"), "linux", &[base.join("code")]);
     assert_eq!(found.iter().map(|i| i.path.clone()).collect::<Vec<_>>(), [base.join("code/a/target")]);
+}
+
+/// A package that came with its `dist` and `node_modules`, as from a release page or a build runner.
+/// Nothing here was made on this computer, whether or not a repo around it ignores all of it.
+#[test]
+fn what_was_downloaded_as_it_is_stays() {
+    for in_ignored_folder in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let base = real_path(temp.path()).unwrap();
+        let code = base.join("code");
+        let build = r#"{"scripts":{"build":"tsc"}}"#;
+        write(&code, &base, "tools/checkout/package.json", Some(&build.to_owned()));
+        for f in ["dist/index.js", "package-lock.json", "node_modules/.package-lock.json", ".next/BUILD_ID", ".svelte-kit/x"] {
+            write(&code, &base, &format!("tools/checkout/{f}"), None);
+        }
+        for f in ["Cargo.toml", "target/CACHEDIR.TAG"] {
+            write(&code, &base, &format!("tools/mine/{f}"), None);
+        }
+        if in_ignored_folder {
+            git(&code, &["init", "-q"]);
+            fs::write(code.join(".gitignore"), "tools/\n").unwrap();
+        }
+        let mut found: Vec<_> = scan(&base.join("home"), "linux", std::slice::from_ref(&code))
+            .into_iter()
+            .map(|i| (i.path.strip_prefix(&code).unwrap().to_owned(), i.group))
+            .collect();
+        found.sort();
+        let want = [("tools/checkout/.next", Group::Look), ("tools/checkout/node_modules", Group::Look), ("tools/mine/target", Group::Rebuild)];
+        assert_eq!(found, want.map(|(p, g)| (PathBuf::from(p), g)), "{in_ignored_folder}");
+    }
+}
+
+#[test]
+fn dates_far_ahead_do_not_count() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = real_path(temp.path()).unwrap();
+    let day = Duration::from_secs(86_400);
+    let (old, ahead) = (SystemTime::now() - 30 * day, SystemTime::now() + 3_650 * day);
+    for (file, time) in [("Cargo.toml", old), ("target/CACHEDIR.TAG", old), ("target/tool", ahead)] {
+        write(&base.join("code"), &base, file, None);
+        fs::OpenOptions::new().append(true).open(base.join("code").join(file)).unwrap().set_modified(time).unwrap();
+    }
+    let found = scan(&base.join("home"), "linux", &[base.join("code")]);
+    assert_eq!(found[0].size.changed, Some(old.duration_since(UNIX_EPOCH).unwrap().as_secs()));
 }
 
 #[test]

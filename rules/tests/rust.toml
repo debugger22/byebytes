@@ -37,4 +37,4 @@ files = ["Cargo.toml", "src/target/mod.rs"]
 [[case]]
 rule = "sccache"
 finds = "~/.cache/sccache"
-files = ["~/.cache/sccache/a/b/c/abc"]
+files = ["~/.cache/sccache/3/a/3a01ea"]

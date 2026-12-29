@@ -49,6 +49,20 @@ pub struct Wake {
 const INSTALLERS: &[&str] =
     &["bun", "bundle", "composer", "mix", "npm", "pdm", "pipenv", "pnpm", "pod", "poetry", "terraform", "uv", "yarn", "{python}", "{folder}/{scripts}/python"];
 
+/// What a match means when Git says nothing about the folder itself, because there is no repo, or
+/// because it ignores the whole project. Then it may be something that was downloaded as it is.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum WithoutGit {
+    /// The same. Only the tool itself, on this computer, leaves what `contains` asks for.
+    Sure,
+    /// Someone has to look.
+    #[default]
+    Look,
+    /// Nothing. The other evidence fits any folder.
+    No,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
@@ -80,6 +94,8 @@ pub struct Rule {
     /// Evidence: Git ignores the folder and tracks nothing in it.
     #[serde(default)]
     pub git_ignored: bool,
+    #[serde(default)]
+    pub without_git: WithoutGit,
     /// Evidence: `package.json` beside the folder has this script.
     pub npm_script: Option<String>,
     /// Without one of these here or in a parent folder, versions could change, so the group becomes Look.

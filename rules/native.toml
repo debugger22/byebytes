@@ -7,6 +7,7 @@ folder = ["cmake-build-debug", "cmake-build-release", "cmake-build-relwithdebinf
 beside = ["CMakeLists.txt"]
 contains = ["CMakeCache.txt"]
 git_ignored = true
+without_git = "sure"
 made_by = ["cmake"]
 restore = "Reload the CMake project, and build"
 
@@ -20,6 +21,7 @@ contains = ["CMakeCache.txt", "*/CMakeCache.txt", "build/*/CMakeCache.txt"]
 # Without presets, the options you chose are written down only inside this folder.
 options_in = ["CMakePresets.json", "CMakeUserPresets.json"]
 git_ignored = true
+without_git = "sure"
 made_by = ["cmake"]
 restore = "cmake -B build, with the options you used before, then cmake --build build"
 
@@ -66,6 +68,7 @@ folder = ["buildtrees"]
 beside = [".vcpkg-root"]
 contains = ["*/*.log", "detect_compiler"]
 git_ignored = true
+without_git = "sure"
 restore = "vcpkg install"
 
 [[rule]]

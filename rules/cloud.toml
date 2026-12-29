@@ -6,6 +6,7 @@ folder = [".terraform"]
 beside = ["*.tf", "*.tofu"]
 contains = ["providers", "modules"]
 git_ignored = true
+without_git = "sure"
 pinned_by = [".terraform.lock.hcl"]
 restore = "terraform init, with the same backend options as before"
 wake = [{ with = [".terraform.lock.hcl"], run = ["terraform init -input=false"] }]

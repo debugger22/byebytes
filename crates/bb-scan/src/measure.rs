@@ -11,6 +11,7 @@ use std::{
         Mutex, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
     },
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 pub struct Measured {
@@ -103,6 +104,7 @@ fn visit<'s>(scope: &Scope<'s>, folder: PathBuf, device: u64, total: &'s Total, 
         total.has_other_disk.store(true, Relaxed);
         return;
     }
+    let tomorrow = SystemTime::now().duration_since(UNIX_EPOCH).map_or(u64::MAX, |d| d.as_secs() + 24 * 60 * 60);
     let (mut files, mut used, mut frees, mut changed) = (0, 0, 0, 0);
     let mut linked = vec![];
     for entry in listing.entries {
@@ -117,7 +119,11 @@ fn visit<'s>(scope: &Scope<'s>, folder: PathBuf, device: u64, total: &'s Total, 
             continue;
         }
         files += 1;
-        changed = changed.max(entry.changed);
+        // Bazel dates its files ten years ahead, to notice when one is changed. That is not a time
+        // when anything happened.
+        if entry.changed < tomorrow {
+            changed = changed.max(entry.changed);
+        }
         match entry.links {
             Some((id, names)) => linked.push((id, Linked { seen: 0, names, used: entry.used, private: entry.private })),
             None => {

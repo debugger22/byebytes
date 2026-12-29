@@ -19,6 +19,7 @@ folder = [".dart_tool"]
 beside = ["pubspec.yaml"]
 contains = ["package_config.json"]
 git_ignored = true
+without_git = "sure"
 made_by = ["flutter", "dart"]
 restore = "flutter pub get, or dart pub get"
 

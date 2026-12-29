@@ -6,6 +6,7 @@ folder = [".venv", "venv", "env"]
 beside = ["pyproject.toml", "requirements*.txt", "setup.py", "setup.cfg", "Pipfile", "uv.lock", "poetry.lock"]
 contains = ["pyvenv.cfg"]
 git_ignored = true
+without_git = "sure"
 pinned_by = ["uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock", "requirements*.txt"]
 restore = "Create the environment again and install the project's packages"
 wake = [

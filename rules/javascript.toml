@@ -46,6 +46,7 @@ npm_script = "build"
 # Video and document projects also write to out, and those files may be the finished work.
 contains = ["index.html", "*.js", "*.mjs", "*.cjs", "*.d.ts", "*/index.html", "*/*.js", "*/*.mjs", "*/*.cjs"]
 git_ignored = true
+without_git = "no"
 made_by = ["node", "bun", "deno"]
 restore = "Run the project's build script"
 
@@ -124,6 +125,7 @@ folder = [".nx"]
 beside = ["nx.json"]
 contains = ["cache", "workspace-data"]
 git_ignored = true
+without_git = "sure"
 made_by = ["node", "bun"]
 restore = "nx build"
 
@@ -137,6 +139,7 @@ contains = ["tmp", "state", "deploy"]
 # Databases and files that your app made while you tried it here.
 look_if = ["state"]
 git_ignored = true
+without_git = "sure"
 made_by = ["node", "bun"]
 restore = "wrangler dev"
 

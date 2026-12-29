@@ -7,7 +7,7 @@ mod measure;
 mod walk;
 mod worktree;
 
-use bb_rules::{Group, Rule, RuleSet, Setting};
+use bb_rules::{Group, Rule, RuleSet, Setting, WithoutGit};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -89,6 +89,8 @@ pub struct Verdict {
     pub matches: bool,
     pub passed: Vec<String>,
     pub failed: Vec<String>,
+    /// Git's word is one of the reasons, or the rule does not need it.
+    pub by_git: bool,
 }
 
 pub(crate) fn lossy<S: Serializer>(path: &Path, s: S) -> Result<S::Ok, S::Error> {
@@ -239,23 +241,15 @@ impl<'a> Scanner<'a> {
         let mut items = vec![];
         for (mut c, answer) in answers {
             let Some(rule) = self.rules.rules().get(c.rule) else { continue };
-            let problem = match answer {
-                _ if !rule.git_ignored => None,
-                Some(git::Ignored::Yes) => {
-                    c.evidence.push("Git ignores it and tracks nothing in it".into());
-                    None
-                }
-                Some(git::Ignored::No) => Some("Git does not ignore it"),
-                Some(git::Ignored::HoldsFiles) => Some("Git tracks files in it, or would"),
-                Some(git::Ignored::Unknown) => Some("Git could not say whether it is ignored"),
-                None => None,
-            };
-            let problem = problem.or((c.evidence.len() < 2).then_some("It is not in a Git repo, so there is not enough to be sure"));
-            if let Some(reason) = problem {
-                left_alone.push(LeftAlone { path: c.path, looked_like: rule.name.clone(), reason: reason.into() });
-                continue;
+            let by_git = by_git(rule, answer);
+            if by_git == Ok(true) && rule.git_ignored {
+                c.evidence.push(GIT_IGNORES_IT.into());
             }
-            items.push(self.item(rule, c.path, c.evidence, c.repo.as_deref()));
+            let by_git = by_git.and_then(|sure| if c.evidence.len() < 2 { Err(NOT_ENOUGH) } else { Ok(sure) });
+            match by_git {
+                Ok(sure) => items.push(self.item(rule, c.path, c.evidence, c.repo.as_deref(), sure)),
+                Err(reason) => left_alone.push(LeftAlone { path: c.path, looked_like: rule.name.clone(), reason: reason.into() }),
+            }
         }
         items
     }
@@ -272,7 +266,7 @@ impl<'a> Scanner<'a> {
             return Err(format!("no longer matches its rule. {}", verdict.failed.join(". ")));
         }
         let repo = item.path.ancestors().skip(1).find(|a| a.join(".git").exists()).filter(|_| !rule.folder.is_empty());
-        let mut fresh = self.item(rule, item.path.clone(), verdict.passed, repo);
+        let mut fresh = self.item(rule, item.path.clone(), verdict.passed, repo, verdict.by_git);
         let measured = self.measure_one(&item.path)?;
         fresh.size = measured.size;
         if measured.has_repo && fresh.group != Group::Report && !rule.repos_inside && !rule.folder.is_empty() {
@@ -355,9 +349,13 @@ impl<'a> Scanner<'a> {
         Ok(measured)
     }
 
-    fn item(&self, rule: &Rule, path: PathBuf, evidence: Vec<String>, repo: Option<&Path>) -> Item {
+    fn item(&self, rule: &Rule, path: PathBuf, evidence: Vec<String>, repo: Option<&Path>, by_git: bool) -> Item {
         let mut group = rule.group;
         let mut notes = vec![];
+        if !by_git && rule.without_git != WithoutGit::Sure {
+            group = group.max(Group::Look);
+            notes.push("Git says nothing about it, so you may have downloaded it as it is".into());
+        }
         if !rule.pinned_by.is_empty() && !evidence::is_pinned(&path, repo, &rule.pinned_by) {
             group = group.max(Group::Look);
             notes.push("No lockfile, so you could get different versions back".into());
@@ -394,7 +392,7 @@ impl<'a> Scanner<'a> {
                     None if rule.contains.is_empty() => {}
                     None => continue,
                 }
-                items.push(self.item(rule, path, found, None));
+                items.push(self.item(rule, path, found, None, true));
             }
         }
         items
@@ -431,22 +429,45 @@ impl<'a> Scanner<'a> {
             if !by_name {
                 passed.push("It is where the tool keeps it".into());
             }
-            match &ignored {
-                _ if !rule.git_ignored => {}
-                Some(git::Ignored::Yes) => passed.push("Git ignores it and tracks nothing in it".into()),
-                Some(_) => failed.push("Git does not ignore it, or tracks files in it".into()),
-                None => {}
+            let by_git = by_git(rule, ignored);
+            match by_git {
+                Ok(true) if rule.git_ignored => passed.push(GIT_IGNORES_IT.into()),
+                Ok(_) => {}
+                Err(reason) => failed.push(reason.into()),
             }
             if blocked {
                 failed.push("This place is off limits to every rule".into());
             }
             let enough = passed.len() >= 2 || rule.group == Group::Report;
             if !enough && failed.is_empty() {
-                failed.push("It is not in a Git repo, so there is not enough to be sure".into());
+                failed.push(NOT_ENOUGH.into());
             }
-            verdicts.push(Verdict { rule: rule.id.clone(), name: rule.name.clone(), matches: enough && failed.is_empty(), passed, failed });
+            verdicts.push(Verdict {
+                rule: rule.id.clone(),
+                name: rule.name.clone(),
+                matches: enough && failed.is_empty(),
+                passed,
+                failed,
+                by_git: by_git == Ok(true),
+            });
         }
         verdicts
+    }
+}
+
+const GIT_IGNORES_IT: &str = "Git ignores it and tracks nothing in it";
+const NOT_ENOUGH: &str = "It is not in a Git repo of its own, so there is not enough to be sure";
+
+/// Whether Git's word is one of the reasons to believe a match, or why the match is wrong.
+fn by_git(rule: &Rule, answer: Option<git::Ignored>) -> Result<bool, &'static str> {
+    match answer {
+        _ if !rule.git_ignored => Ok(true),
+        Some(git::Ignored::Yes) => Ok(true),
+        Some(git::Ignored::No) => Err("Git does not ignore it"),
+        Some(git::Ignored::HoldsFiles) => Err("Git tracks files in it, or would"),
+        Some(git::Ignored::Unknown) => Err("Git could not say whether it is ignored"),
+        None | Some(git::Ignored::WithTheRest) if rule.without_git == WithoutGit::No => Err(NOT_ENOUGH),
+        None | Some(git::Ignored::WithTheRest) => Ok(false),
     }
 }
 

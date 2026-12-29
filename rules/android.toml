@@ -19,6 +19,7 @@ folder = [".gradle"]
 beside = ["settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts", "gradlew"]
 contains = ["*/fileHashes", "buildOutputCleanup", "file-system.probe", "vcs-1"]
 git_ignored = true
+without_git = "sure"
 made_by = ["gradlew", "gradle"]
 restore = "./gradlew build"
 
@@ -30,6 +31,7 @@ folder = [".cxx"]
 beside = ["build.gradle", "build.gradle.kts"]
 contains = ["Debug", "RelWithDebInfo", "Release", "tools", "cmake"]
 git_ignored = true
+without_git = "sure"
 made_by = ["gradlew", "gradle"]
 restore = "./gradlew build"
 

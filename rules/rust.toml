@@ -6,6 +6,7 @@ folder = ["target"]
 beside = ["Cargo.toml"]
 contains = ["CACHEDIR.TAG", ".rustc_info.json"]
 git_ignored = true
+without_git = "sure"
 made_by = ["cargo"]
 restore = "cargo build"
 
@@ -50,6 +51,6 @@ group = "rebuild"
 at.macos = ["${SCCACHE_DIR:-~/Library/Caches/Mozilla.sccache}"]
 at.linux = ["${SCCACHE_DIR:-~/.cache/sccache}"]
 at.windows = ["${LOCALAPPDATA}/Mozilla/sccache/cache"]
-contains = ["*/*/*/*", "preprocessor"]
+contains = ["*/*/*", "preprocessor"]
 made_by = ["sccache"]
 restore = "sccache fills it again as you build"

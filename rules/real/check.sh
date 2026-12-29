@@ -81,7 +81,9 @@ make_all "$@"
 cp "$list" "$work/first.txt"
 
 echo "---- Remove it with Byebytes"
-# It leaves anything that changed in the last minute.
+# Gradle, Kotlin and sbt leave a helper running, and Byebytes leaves what a program is using.
+[ $system = windows ] || pkill java || true
+# It also leaves anything that changed in the last minute.
 sleep 65
 only=()
 for rule in $(cut -d'|' -f1 "$list" | sort -u); do only+=(--only "$rule"); done

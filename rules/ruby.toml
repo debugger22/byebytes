@@ -5,6 +5,7 @@ group = "download"
 folder = ["bundle"]
 contains = ["ruby/*/specifications"]
 git_ignored = true
+without_git = "sure"
 pinned_by = ["Gemfile.lock"]
 restore = "bundle install"
 wake = [
@@ -18,6 +19,7 @@ group = "rebuild"
 folder = ["cache"]
 contains = ["bootsnap/compile-cache*", "bootsnap/load-path-cache"]
 git_ignored = true
+without_git = "sure"
 made_by = ["ruby"]
 restore = "Rails makes it again when it starts"
 

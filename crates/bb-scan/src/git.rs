@@ -15,6 +15,8 @@ pub enum Ignored {
     No,
     /// Ignored, but Git tracks something in it or would offer to add it.
     HoldsFiles,
+    /// Ignored, but only because everything around it is. That says nothing about this folder.
+    WithTheRest,
     Unknown,
 }
 
@@ -83,6 +85,13 @@ pub fn from_git(name: &[u8]) -> PathBuf {
 
 /// For each folder, whether Git ignores it and has no interest in anything inside.
 pub fn ignored(repo: &Path, folders: &[&Path]) -> Vec<Ignored> {
+    let parents = folders.iter().map(|f| f.parent().unwrap_or(repo));
+    let mut answers = ask(repo, &folders.iter().copied().chain(parents).collect::<Vec<_>>());
+    let around = answers.split_off(folders.len().min(answers.len()));
+    answers.into_iter().zip(around).map(|(own, around)| if (own, around) == (Ignored::Yes, Ignored::Yes) { Ignored::WithTheRest } else { own }).collect()
+}
+
+fn ask(repo: &Path, folders: &[&Path]) -> Vec<Ignored> {
     let names: Vec<Option<Vec<u8>>> = folders.iter().map(|p| git_name(repo, p).filter(|n| !n.is_empty())).collect();
     // Ask about a made-up file inside. Tools such as pytest and uv ignore a folder's contents from
     // within, which Git does not report for the folder itself.
@@ -95,7 +104,7 @@ pub fn ignored(repo: &Path, folders: &[&Path]) -> Vec<Ignored> {
     let hits: Vec<Vec<u8>> = match run(repo, &["check-ignore", "-z", "--stdin"], &[], Some(input)) {
         Some((0 | 1, out)) => out.split(|b| *b == 0).map(<[u8]>::to_vec).collect(),
         // One path Git dislikes fails the whole list, so ask about each by itself.
-        _ if folders.len() > 1 => return folders.iter().map(|f| ignored(repo, &[f]).pop().unwrap_or(Ignored::Unknown)).collect(),
+        _ if folders.len() > 1 => return folders.iter().map(|f| ask(repo, &[f]).pop().unwrap_or(Ignored::Unknown)).collect(),
         _ => return vec![Ignored::Unknown; folders.len()],
     };
     let mut answers: Vec<Ignored> = names
@@ -108,8 +117,8 @@ pub fn ignored(repo: &Path, folders: &[&Path]) -> Vec<Ignored> {
         .collect();
 
     // Now see whether Git tracks anything in the ignored ones, or would list it as new.
-    let ask: Vec<(usize, &Path)> = answers.iter().zip(folders).enumerate().filter(|(_, (a, _))| **a == Ignored::Yes).map(|(i, (_, f))| (i, *f)).collect();
-    for part in ask.chunks(100) {
+    let yes: Vec<(usize, &Path)> = answers.iter().zip(folders).enumerate().filter(|(_, (a, _))| **a == Ignored::Yes).map(|(i, (_, f))| (i, *f)).collect();
+    for part in yes.chunks(100) {
         let paths: Vec<PathBuf> = part.iter().filter_map(|(_, p)| p.strip_prefix(repo).ok()).map(Path::to_path_buf).collect();
         let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
         let listed = run(repo, &["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--directory", "--no-empty-directory"], &paths, None);

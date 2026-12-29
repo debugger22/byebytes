@@ -15,7 +15,8 @@ restore = "cargo build"            # shown to people, never run
 ```
 
 - **At least two kinds of evidence.** A folder's name does not count. The app refuses a rule without them.
-- **All evidence that can be checked must pass.** The only exception is `git_ignored` outside a Git repo, where the other evidence has to be enough.
+- **All evidence that can be checked must pass.**
+- **`without_git`** says what happens when Git has no opinion about the folder: there is no repo, or it ignores the whole project, as with a package someone downloaded into `tools/`. By default the item moves to "look". Write `"sure"` only if nothing but the tool itself, on this computer, leaves what `contains` asks for. Write `"no"` if the other evidence would fit any folder, as with `dist`.
 - **`pinned_by`** lists lockfiles. Without one, versions could change, so the item moves to "look".
 - **`options_in`** lists files that hold the options a build was made with. Without one beside it, removing the folder would lose them, so the item moves to "look".
 - **`look_if`** lists things inside that someone may want to keep, such as a release build. Finding one also moves the item to "look".

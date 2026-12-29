@@ -6,6 +6,7 @@ folder = [".stack-work"]
 beside = ["stack.yaml", "package.yaml", "*.cabal"]
 contains = ["dist", "install", "stack.sqlite3"]
 git_ignored = true
+without_git = "sure"
 made_by = ["stack"]
 restore = "stack build"
 
@@ -17,6 +18,7 @@ folder = ["dist-newstyle"]
 beside = ["*.cabal", "cabal.project"]
 contains = ["cache/plan.json"]
 git_ignored = true
+without_git = "sure"
 made_by = ["cabal"]
 restore = "cabal build"
 
@@ -48,6 +50,7 @@ folder = [".zig-cache", "zig-cache"]
 beside = ["build.zig"]
 contains = ["o", "z", "h", "c"]
 git_ignored = true
+without_git = "sure"
 made_by = ["zig"]
 restore = "zig build"
 
@@ -70,6 +73,7 @@ folder = ["elm-stuff"]
 beside = ["elm.json"]
 contains = ["0.*"]
 git_ignored = true
+without_git = "sure"
 made_by = ["elm", "node", "npx"]
 restore = "elm make"
 
@@ -81,6 +85,7 @@ folder = [".cpcache"]
 beside = ["deps.edn"]
 contains = ["*.basis", "*.cp"]
 git_ignored = true
+without_git = "sure"
 made_by = ["clojure", "clj"]
 restore = "Clojure makes it again on its next run"
 
