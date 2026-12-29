@@ -1,0 +1,31 @@
+[package]
+name = "byebytes-app"
+description = "The Byebytes window."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+bb-engine.workspace = true
+bb-platform.workspace = true
+bb-rules.workspace = true
+bb-scan.workspace = true
+bb-store.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+unicode-segmentation.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+gpui_platform = { workspace = true, features = ["test-support"] }
+rusqlite.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

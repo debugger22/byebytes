@@ -6,14 +6,14 @@
 mod stats;
 mod watch;
 
-use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior, params};
 use std::{
     fmt,
     path::{Path, PathBuf},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-pub use stats::{Cleanup, Records, Removed, Table, ask};
+pub use stats::{Cleanup, Records, Removed, Table, ask, export};
 pub use watch::{Alert, AlertKind, Every, Found, Scan, Settings};
 
 /// Where one removal has got to.
@@ -119,6 +119,15 @@ pub enum Error {
     TooNew(i64),
     /// The name cannot be written down exactly, so it could not be found again.
     NotText(PathBuf),
+}
+
+/// How long to wait for another program that is using the file.
+const PATIENCE: Duration = Duration::from_secs(5);
+
+impl Error {
+    fn is_busy(&self) -> bool {
+        matches!(self, Self::Database(e) if matches!(e.sqlite_error_code(), Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)))
+    }
 }
 
 impl fmt::Display for Error {
@@ -237,8 +246,19 @@ pub struct Store {
 
 impl Store {
     pub fn open(file: &Path) -> Result<Self> {
+        let start = Instant::now();
+        loop {
+            match Self::open_once(file) {
+                // SQLite does not wait by itself while another program is setting up a new file.
+                Err(e) if e.is_busy() && start.elapsed() < PATIENCE => std::thread::sleep(Duration::from_millis(20)),
+                done => return done,
+            }
+        }
+    }
+
+    fn open_once(file: &Path) -> Result<Self> {
         let mut db = Connection::open(file)?;
-        db.busy_timeout(Duration::from_secs(5))?;
+        db.busy_timeout(PATIENCE)?;
         db.pragma_update(None, "journal_mode", "WAL")?;
         // Every change is on the disk before the next step starts, even if the power goes.
         db.pragma_update(None, "synchronous", "FULL")?;

@@ -1,0 +1,311 @@
+//! Schedule: how often Byebytes cleans by itself, and what it may take.
+
+use super::{page, quiet, strong};
+use crate::{
+    control::control,
+    model::Model,
+    parts::{Look, Tick, button, check, heading, headline, link, say, segments},
+    shell::{Page, Shell, on},
+    stats::Stats,
+    words::size,
+};
+use bb_engine::bb_store::{Every, Settings};
+use bb_rules::Group;
+use gpui::{Context, FontWeight, IntoElement, Role, SharedString, Toggled, div, prelude::*, px};
+use jiff::{ToSpan, ZonedDateTime, civil::Weekday};
+
+const GB: u64 = 1_000_000_000;
+
+/// Whether a cleanup is due on a day.
+fn is_due(day: &ZonedDateTime, every: Every) -> bool {
+    match every {
+        Every::Off => false,
+        Every::Day => true,
+        Every::Week => day.weekday() == Weekday::Sunday,
+        Every::Month => day.weekday() == Weekday::Sunday && day.checked_add(7.days()).is_ok_and(|next| next.month() != day.month()),
+    }
+}
+
+/// Five weeks from this Monday: each day, and what a cleanup on it would remove.
+fn weeks(today: &ZonedDateTime, settings: &Settings, ready: u64, a_day: u64) -> Vec<(ZonedDateTime, Option<u64>)> {
+    let back = i64::from(today.weekday().to_monday_zero_offset());
+    let Ok(monday) = today.start_of_day().and_then(|d| d.checked_sub(back.days())) else { return vec![] };
+    let (mut waiting, mut days) = (ready, vec![]);
+    for i in 0..35i64 {
+        let Ok(day) = monday.checked_add(i.days()) else { break };
+        let late = i == back && u8::try_from(today.hour()).unwrap_or(0) >= settings.hour;
+        if i > back {
+            waiting += a_day;
+        }
+        let due = i >= back && !late && is_due(&day, settings.clean);
+        days.push((day, due.then_some(waiting)));
+        if due {
+            waiting = 0;
+        }
+    }
+    days
+}
+
+/// What a scheduled cleanup may take now, and how fast that grows.
+fn expected(model: &Model, stats: Option<&Stats>, settings: &Settings) -> (u64, u64) {
+    let may = |group: usize| group == 0 || group == 1 && settings.downloads;
+    let kinds = model.kinds.iter().filter(|k| match k.group {
+        Group::Rebuild => true,
+        Group::Download => settings.downloads,
+        _ => false,
+    });
+    let kinds = kinds.filter(|k| !k.tool_only && !k.rules.iter().any(|r| settings.ask.contains(r)));
+    let ready = kinds.flat_map(|k| model.rows.get(k.rows.clone()).unwrap_or_default()).filter(|r| r.fate == crate::model::Fate::Free && !r.recent);
+    (ready.map(|r| r.frees).sum(), stats.map_or(0, |s| s.grows.iter().filter(|g| may(g.1)).map(|g| g.2).sum()))
+}
+
+impl Shell {
+    pub fn schedule_page(&self, cx: &Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        let s = &self.known.settings;
+        let at = format!("at {:02}:00.", s.hour);
+        let (title, words) = match s.clean {
+            Every::Day => (vec!["Every day".into(), at], "For small disks and busy build folders."),
+            Every::Week => (vec!["Every Sunday".into(), at], "A good fit for most people. It runs quietly and tells you what it removed."),
+            Every::Month => (vec!["Last Sunday".into(), at], "Once a month, for disks with room to spare."),
+            Every::Off => (vec!["Only when".into(), "you ask.".into()], "Nothing is removed by itself. You still get a hint when a lot has built up."),
+        };
+        let left = div()
+            .flex_none()
+            .w(px(400.))
+            .flex()
+            .flex_col()
+            .gap(px(26.))
+            .child(div().flex().flex_col().gap(px(10.)).child(headline("title", &title, 48., t)).child(say("sub", words).text_size(px(16.)).text_color(t.ink2)))
+            .when(self.agent == Some(false), |d| d.child(self.needs_agent(cx)))
+            .child(self.how_often(cx))
+            .child(self.what_it_may(cx))
+            .child(self.when_it_runs(cx))
+            .child(self.hints(cx));
+        page("schedule-page", cx)
+            .child(div().max_w(px(1400.)).mx_auto().flex().items_start().gap(px(52.)).child(left).child(div().flex_1().min_w_0().child(self.calendar())))
+    }
+
+    fn needs_agent(&self, cx: &Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        div()
+            .p(px(14.))
+            .rounded(px(12.))
+            .bg(t.raise)
+            .border_1()
+            .border_color(t.mark(2))
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .child(say("agent-off", "Byebytes is not running in the background, so nothing here can happen by itself.").flex_1().min_w_0().text_size(px(14.)))
+            .child(button("agent-on", "Turn it on", Look::Small, true, t, on(cx, |this, _, cx| this.agent_command("on", cx))))
+    }
+
+    fn how_often(&self, cx: &Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        let cards = [
+            (Every::Day, "Daily", "Every day"),
+            (Every::Week, "Weekly", "Sundays"),
+            (Every::Month, "Monthly", "Last Sunday"),
+            (Every::Off, "Off", "Only by hand"),
+        ];
+        let card = |(i, (every, name, when)): (usize, (Every, &'static str, &'static str))| {
+            let now = self.known.settings.clean == every;
+            let hover = t.hover;
+            control(("every", i), Role::RadioButton, format!("{name}, {when}"), t)
+                .aria_toggled(if now { Toggled::True } else { Toggled::False })
+                .w(px(196.))
+                .p(px(13.))
+                .rounded(px(12.))
+                .border_1()
+                .border_color(if now { t.mark(0) } else { t.free })
+                .when(now, |d| d.bg(t.selected))
+                .when(!now, |d| d.hover(move |s| s.bg(hover)))
+                .cursor_pointer()
+                .on_click(on(cx, move |this, _, cx| this.change_settings(|s| s.clean = every, cx)))
+                .child(div().flex().items_center().gap(px(8.)).child(super::inside::radio(now, t)).child(strong(name)))
+                .child(quiet(when, t).text_size(px(14.)))
+        };
+        div().flex().flex_col().gap(px(8.)).child(strong("How often")).child(
+            div()
+                .id("how-often")
+                .role(Role::RadioGroup)
+                .aria_label("How often")
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .children(cards.into_iter().enumerate().map(card)),
+        )
+    }
+
+    fn option(&self, id: &'static str, text: &'static str, now: bool, cx: &Context<Self>, flip: impl Fn(&mut Settings) + Clone + 'static) -> gpui::Div {
+        let t = &self.theme;
+        let click = on(cx, move |this, _, cx| {
+            let flip = flip.clone();
+            this.change_settings(flip, cx);
+        });
+        div()
+            .flex()
+            .items_start()
+            .gap(px(10.))
+            .py(px(4.))
+            .child(check(id, text, if now { Tick::On } else { Tick::Off }, t.mark(0), t, click).mt(px(3.)))
+            .child(div().flex_1().min_w_0().child(text))
+    }
+
+    fn what_it_may(&self, cx: &Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        let s = &self.known.settings;
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(strong("What it may clean by itself"))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .py(px(4.))
+                    .child(div().mt(px(3.)).opacity(0.5).child(crate::parts::tick_box(Tick::On, t.mark(0), t)))
+                    .child("Rebuilds itself, such as target, DerivedData and .next"),
+            )
+            .child(self.option("downloads", "Downloads again, such as node_modules and package caches", s.downloads, cx, |s| s.downloads = !s.downloads))
+            .child(say("asks", "Kinds set to Ask, worktrees, emulators and AI models are never cleaned on a schedule.").text_size(px(14.)).text_color(t.ink2))
+    }
+
+    fn when_it_runs(&self, cx: &Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        let s = &self.known.settings;
+        let (one, two) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let row = |text: &'static str| div().flex().items_center().justify_between().gap(px(12.)).py(px(3.)).child(text);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(strong("When it runs"))
+            .child(row("After").child(segments(
+                "hour",
+                "The hour it is due",
+                &[(3u8, "03:00"), (9, "09:00"), (13, "13:00"), (18, "18:00")],
+                s.hour,
+                t,
+                move |hour, _, cx| {
+                    let _ = one.update(cx, |this, cx| this.change_settings(|s| s.hour = hour, cx));
+                },
+            )))
+            .child(row("Also when less is free than").child(segments(
+                "free",
+                "Clean when less than this is free",
+                &[(None, "Off"), (Some(20 * GB), "20"), (Some(40 * GB), "40"), (Some(80 * GB), "80 GB")],
+                s.keep_free,
+                t,
+                move |goal, _, cx| {
+                    let _ = two.update(cx, |this, cx| this.change_settings(|s| s.keep_free = goal, cx));
+                },
+            )))
+            .child(
+                say("waits", "It waits until the computer is plugged in and idle, and skips everything you keep and anything that is in use.")
+                    .text_size(px(14.))
+                    .text_color(t.ink2),
+            )
+            .child(div().flex().child(link("to-keep", "See what you keep", t, on(cx, |this, _, cx| this.go(Page::Keep, cx)))))
+    }
+
+    fn hints(&self, cx: &Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        let s = &self.known.settings;
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(strong("Tell me"))
+            .child(self.option("low", "When the disk is almost full", s.warn_low, cx, |s| s.warn_low = !s.warn_low))
+            .child(self.option("dropping", "When free space drops fast", s.warn_dropping, cx, |s| s.warn_dropping = !s.warn_dropping))
+            .child(
+                self.option("built-up", "When a lot can be cleaned safely, at most once a week", s.warn_built_up, cx, |s| s.warn_built_up = !s.warn_built_up),
+            )
+            .child(say("limit", "At most one message a day, unless the disk is almost full.").text_size(px(14.)).text_color(t.ink2))
+            .when(self.agent == Some(true), |d| {
+                d.child(div().flex().pt(px(8.)).child(button("agent-off", "Stop running in the background", Look::Small, true, t, {
+                    on(cx, |this, _, cx| this.agent_command("off", cx))
+                })))
+            })
+    }
+
+    fn calendar(&self) -> impl IntoElement {
+        let t = &self.theme;
+        let today = ZonedDateTime::now();
+        let (ready, a_day) = expected(&self.model, self.stats.as_deref(), &self.known.settings);
+        let days = weeks(&today, &self.known.settings, ready, a_day);
+        let names = div().flex().gap(px(6.)).children(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(|d| quiet(d, t).flex_1().text_size(px(14.))));
+        let rows = days.chunks(7).enumerate().map(|(w, week)| {
+            div().flex().gap(px(6.)).children(week.iter().enumerate().map(|(d, (day, due))| {
+                let is_today = day.date() == today.date();
+                let past = day.date() < today.date();
+                let first = w == 0 && d == 0 || day.day() == 1;
+                let number = if first { day.strftime("%-d %b").to_string() } else { day.day().to_string() };
+                let number = if is_today { format!("{number}, today") } else { number };
+                let amount = due.map(|bytes| if bytes >= GB / 10 { size(bytes) } else { "Cleans".into() });
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(104.))
+                    .p(px(9.))
+                    .rounded(px(8.))
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .text_size(px(14.))
+                    .map(|c| match (&amount, is_today) {
+                        (Some(_), _) => c.bg(t.main_button()).text_color(t.on_button).when(is_today, |c| c.border_2().border_color(t.ink)),
+                        (None, true) => c.border_2().border_color(t.ink),
+                        (None, false) => c.border_1().border_color(t.line),
+                    })
+                    .when(past, |c| c.text_color(t.ink2))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(SharedString::from(number)))
+                    .children(amount.map(|a| strong(a).text_size(px(16.))))
+            }))
+        });
+        let words = match (self.known.settings.clean, a_day) {
+            (Every::Off, _) => "Choose how often on the left, and the days show up here.",
+            (_, 0) => "Amounts are what could go today. They get better once Byebytes has seen a few days.",
+            _ => "Amounts are estimates, from how fast your files grew back over the last 90 days.",
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(heading("weeks", "The next five weeks"))
+            .child(names)
+            .child(div().id("calendar").role(Role::Image).aria_label("Calendar of the next cleanups").flex().flex_col().gap(px(6.)).children(rows))
+            .child(say("weeks-how", words).mt(px(4.)).text_size(px(14.)).text_color(t.ink2))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn due(every: Every, now: &str) -> Vec<(String, u64)> {
+        let today: ZonedDateTime = now.parse().unwrap();
+        let settings = Settings { clean: every, hour: 9, ..Settings::default() };
+        let days = weeks(&today, &settings, 10, 1);
+        assert_eq!(days.len(), 35);
+        assert_eq!(days[0].0.weekday(), Weekday::Monday);
+        days.into_iter().filter_map(|(d, due)| due.map(|b| (d.strftime("%m-%d").to_string(), b))).collect()
+    }
+
+    #[test]
+    fn cleanups_fall_on_the_right_days() {
+        let now = "2026-12-29T17:00:00+05:30[Asia/Kolkata]";
+        let weekly = due(Every::Week, now);
+        assert_eq!(weekly, [("01-03", 15), ("01-10", 7), ("01-17", 7), ("01-24", 7), ("01-31", 7)].map(|(d, b)| (d.to_owned(), b)));
+        assert_eq!(due(Every::Month, now), [("01-31".to_owned(), 43)]);
+        // Nine o'clock is over, so today is not one of them.
+        assert_eq!(due(Every::Day, now).len(), 33);
+        assert_eq!(due(Every::Day, "2026-12-29T07:00:00+05:30[Asia/Kolkata]").len(), 34);
+        assert!(due(Every::Off, now).is_empty());
+        // Clocks change on this Sunday.
+        assert_eq!(due(Every::Week, "2026-10-21T12:00:00+02:00[Europe/Berlin]").len(), 5);
+    }
+}

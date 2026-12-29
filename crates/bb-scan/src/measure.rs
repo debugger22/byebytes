@@ -55,6 +55,44 @@ pub fn all(folders: &[&Path], progress: &Progress) -> Vec<Measured> {
     totals.into_iter().map(finish).collect()
 }
 
+/// One part of a folder.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Part {
+    /// The path inside the folder. `None` is for loose files.
+    pub name: Option<PathBuf>,
+    pub size: Size,
+}
+
+/// What a folder is made of, largest first. A folder that holds almost everything is opened up,
+/// because `debug` says less than what is in it.
+pub fn parts(folder: &Path) -> Vec<Part> {
+    let mut folders: Vec<PathBuf> = subfolders(folder);
+    let sizes = |folders: &[PathBuf]| {
+        // The folder itself counts too, for its loose files.
+        let paths: Vec<&Path> = folders.iter().map(PathBuf::as_path).chain([folder]).collect();
+        all(&paths, &Progress::default())
+    };
+    let mut measured = sizes(&folders);
+    let whole: u64 = measured.iter().map(|m| m.size.used).sum();
+    let main = folders.iter().zip(&measured).find(|(_, m)| m.size.used > whole / 10 * 6).map(|(f, _)| f.clone());
+    if let Some(main) = main {
+        let inside = subfolders(&main);
+        if !inside.is_empty() {
+            folders.extend(inside);
+            measured = sizes(&folders);
+        }
+    }
+    let name = |path: Option<&PathBuf>| path.and_then(|p| p.strip_prefix(folder).ok()).map(Path::to_owned);
+    let mut parts: Vec<Part> = measured.into_iter().enumerate().map(|(i, m)| Part { name: name(folders.get(i)), size: m.size }).collect();
+    parts.retain(|p| p.size.used > 0);
+    parts.sort_by(|a, b| b.size.used.cmp(&a.size.used).then_with(|| a.name.cmp(&b.name)));
+    parts
+}
+
+fn subfolders(folder: &Path) -> Vec<PathBuf> {
+    fs::read_dir(folder).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()).collect()
+}
+
 fn visit<'s>(scope: &Scope<'s>, folder: PathBuf, device: u64, total: &'s Total, separate: &'s HashSet<&'s Path>, progress: &'s Progress) {
     let Ok(listing) = bb_platform::list(&folder) else {
         total.unreadable.fetch_add(1, Relaxed);
@@ -116,5 +154,26 @@ fn finish(total: Total) -> Measured {
         size: Size { files: total.files.into_inner(), used, frees, changed, unreadable: total.unreadable.into_inner() },
         has_repo: total.has_repo.into_inner(),
         has_other_disk: total.has_other_disk.into_inner(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parts_add_up_and_the_main_one_is_opened() {
+        let temp = tempfile::tempdir().unwrap();
+        for (file, kb) in [("debug/deps/a", 400), ("debug/incremental/b", 200), ("debug/loose", 100), ("doc/c", 60), ("top", 20)] {
+            let path = temp.path().join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, vec![1; kb * 1024]).unwrap();
+        }
+        let parts = parts(temp.path());
+        let names: Vec<_> = parts.iter().map(|p| p.name.as_ref().map(|n| n.to_string_lossy().replace('\\', "/"))).collect();
+        let want = ["debug/deps", "debug/incremental", "debug", "doc"].map(|n| Some(n.to_owned()));
+        assert_eq!((&names[..4], names[4].as_deref()), (&want[..], None));
+        assert_eq!(parts.iter().map(|p| p.size.files).sum::<u64>(), 5);
+        assert!(super::parts(&temp.path().join("gone")).is_empty());
     }
 }

@@ -19,6 +19,7 @@ use std::{
 
 pub use docker::DockerItem;
 pub use git::{from_git, run as git};
+pub use measure::{Part, parts};
 pub use worktree::{HOLDING_FOLDER, Reason, Worktree};
 
 /// Space on the disk, in bytes.

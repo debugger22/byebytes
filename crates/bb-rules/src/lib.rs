@@ -35,6 +35,9 @@ pub enum Setting {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
+    /// The family of tools it belongs to, such as "Rust". It comes from the file the rule is in.
+    #[serde(skip)]
+    pub stack: &'static str,
     /// Short and permanent, such as `rust-target`.
     pub id: String,
     /// What people see, such as "Rust target folders".
@@ -124,21 +127,21 @@ pub struct RuleSet {
 }
 
 /// The rules that ship inside the app, so it works without a network.
-const BUILT_IN: &[(&str, &str)] = &[
-    ("agents.toml", include_str!("../../../rules/agents.toml")),
-    ("android.toml", include_str!("../../../rules/android.toml")),
-    ("apple.toml", include_str!("../../../rules/apple.toml")),
-    ("cloud.toml", include_str!("../../../rules/cloud.toml")),
-    ("javascript.toml", include_str!("../../../rules/javascript.toml")),
-    ("python.toml", include_str!("../../../rules/python.toml")),
-    ("rust.toml", include_str!("../../../rules/rust.toml")),
+const BUILT_IN: &[(&str, &str, &str)] = &[
+    ("agents.toml", "Git and agents", include_str!("../../../rules/agents.toml")),
+    ("android.toml", "Android, Java and Kotlin", include_str!("../../../rules/android.toml")),
+    ("apple.toml", "Apple", include_str!("../../../rules/apple.toml")),
+    ("cloud.toml", "Containers and infrastructure", include_str!("../../../rules/cloud.toml")),
+    ("javascript.toml", "JavaScript and TypeScript", include_str!("../../../rules/javascript.toml")),
+    ("python.toml", "Python and AI", include_str!("../../../rules/python.toml")),
+    ("rust.toml", "Rust", include_str!("../../../rules/rust.toml")),
 ];
 
 impl RuleSet {
     pub fn built_in() -> Result<Self, RuleError> {
         let mut all = Self::default();
-        for (file, text) in BUILT_IN {
-            all.rules.extend(Self::parse_unchecked(file, text)?);
+        for (file, stack, text) in BUILT_IN {
+            all.rules.extend(Self::parse_unchecked(file, text)?.into_iter().map(|rule| Rule { stack, ..rule }));
         }
         all.check()?;
         Ok(all)
@@ -282,7 +285,7 @@ mod tests {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rules");
         let on_disk: BTreeSet<_> =
             std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.ends_with(".toml")).collect();
-        assert_eq!(on_disk, BUILT_IN.iter().map(|(n, _)| n.to_string()).collect());
+        assert_eq!(on_disk, BUILT_IN.iter().map(|(n, _, _)| n.to_string()).collect());
     }
 
     #[test]

@@ -1,0 +1,1077 @@
+//! The window: what it knows, what it is doing, and the frame around every page.
+
+use crate::{
+    control::{Follow, control},
+    input::{Input, Typed},
+    map::{BLOCKS, Map, Place},
+    model::{Cell, Fate, From, Model, Wishes, cells},
+    parts::Click,
+    stats::Stats,
+    theme::{self, Theme, glow},
+    work::{Job, News, Program, ask},
+};
+use bb_engine::{
+    bb_store::{self, Keep, Kept, Removal, Settings, Store, Table, Until, now},
+    talk::{Line, Ticked},
+};
+use bb_rules::RuleSet;
+use bb_scan::{Part, Report};
+use gpui::{
+    App, AppContext, ClickEvent, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyBinding, Role, SharedString, Subscription, UniformListScrollHandle,
+    Window, WindowControlArea, actions, canvas, div, point, prelude::*, px, size,
+};
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+actions!(byebytes, [NextStop, LastStop, Back, Find, LookAgain, CloseWindow, Quit, Page1, Page2, Page3, Page4, Page5, Page6]);
+
+/// A scan older than this is done again when the window opens.
+const STALE: u64 = 10 * 60;
+/// How often the window looks at a running job.
+const BEAT: Duration = Duration::from_millis(33);
+
+pub fn keys() -> Vec<KeyBinding> {
+    vec![
+        KeyBinding::new("tab", NextStop, None),
+        KeyBinding::new("shift-tab", LastStop, None),
+        KeyBinding::new("escape", Back, None),
+        KeyBinding::new(main_key!("f"), Find, None),
+        KeyBinding::new(main_key!("r"), LookAgain, None),
+        KeyBinding::new(main_key!("w"), CloseWindow, None),
+        KeyBinding::new(main_key!("q"), Quit, None),
+        KeyBinding::new(main_key!("1"), Page1, None),
+        KeyBinding::new(main_key!("2"), Page2, None),
+        KeyBinding::new(main_key!("3"), Page3, None),
+        KeyBinding::new(main_key!("4"), Page4, None),
+        KeyBinding::new(main_key!("5"), Page5, None),
+        KeyBinding::new(main_key!("6"), Page6, None),
+    ]
+}
+
+/// Where everything is on this computer.
+#[derive(Clone)]
+pub struct Env {
+    pub home: PathBuf,
+    pub data: PathBuf,
+    pub program: Program,
+    pub rules: Arc<RuleSet>,
+}
+
+impl Env {
+    pub fn here() -> Result<Self, String> {
+        let home = std::env::home_dir().and_then(|h| bb_scan::real_path(&h)).ok_or("Your home folder could not be found.")?;
+        let var = |name: &str| std::env::var(name).ok();
+        // Tests set this, so they never touch a real history.
+        let test = if cfg!(debug_assertions) { var("BYEBYTES_DATA").map(PathBuf::from) } else { None };
+        let own = std::env::current_exe().map_err(|e| e.to_string())?;
+        Ok(Self {
+            data: test.unwrap_or_else(|| bb_engine::data_folder(&home, &var)),
+            program: Program { path: own.with_file_name(format!("byebytes{}", std::env::consts::EXE_SUFFIX)), vars: vec![] },
+            rules: Arc::new(RuleSet::built_in().map_err(|e| e.to_string())?),
+            home,
+        })
+    }
+
+    pub fn store(&self) -> Result<Store, String> {
+        bb_platform::create_private(&self.data).map_err(|e| format!("{}: {e}", self.data.display()))?;
+        Store::open(&self.file()).map_err(|e| e.to_string())
+    }
+
+    pub fn file(&self) -> PathBuf {
+        self.data.join("history.db")
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Page {
+    Clean,
+    Keep,
+    Worktrees,
+    Stats,
+    Schedule,
+    Rules,
+}
+
+impl Page {
+    pub const ALL: [(Self, &'static str); 6] = [
+        (Self::Clean, "Clean up"),
+        (Self::Keep, "Keep"),
+        (Self::Worktrees, "Worktrees"),
+        (Self::Stats, "Stats"),
+        (Self::Schedule, "Schedule"),
+        (Self::Rules, "Rules"),
+    ];
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Done {
+    pub removed: u64,
+    pub held: u64,
+    pub left: Vec<(PathBuf, String)>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub enum Phase {
+    #[default]
+    Ready,
+    Cleaning(Done),
+    Done(Done),
+}
+
+/// What the history file says about wishes and holds.
+#[derive(Clone, Debug, Default)]
+pub struct Known {
+    pub settings: Settings,
+    pub keeps: Vec<Kept>,
+    pub held: Vec<Removal>,
+}
+
+impl Known {
+    fn read(env: &Env) -> Result<Self, String> {
+        let store = env.store()?;
+        let text = |e: bb_store::Error| e.to_string();
+        Ok(Self { settings: store.settings().map_err(text)?, keeps: store.keeps().map_err(text)?, held: store.in_state(bb_store::State::Held).map_err(text)? })
+    }
+
+    fn wishes(&self) -> Wishes {
+        Wishes { keeps: self.keeps.clone(), ask: self.settings.ask.clone(), unused_days: self.settings.unused_days }
+    }
+}
+
+/// What the details on the Clean up page are about.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Topic {
+    Kind(usize),
+    Held,
+}
+
+/// One line of the long list.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Entry {
+    Kind(usize),
+    Row(usize),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Scope {
+    This,
+    Project,
+    Kind,
+}
+
+/// The long list on "Look inside".
+pub struct List {
+    pub open: HashSet<String>,
+    pub by_age: bool,
+    pub entries: Rc<Vec<Entry>>,
+    pub at: usize,
+    pub scroll: UniformListScrollHandle,
+    pub focus: FocusHandle,
+    pub scope: Scope,
+    pub until: Until,
+    /// What is inside the folder in view. `None` while it is being measured.
+    pub parts: Option<(PathBuf, Option<Rc<Vec<Part>>>)>,
+}
+
+pub struct Shell {
+    pub env: Env,
+    pub theme: Theme,
+    pub page: Page,
+    pub inside: bool,
+    pub model: Model,
+    pub known: Known,
+    pub map: Map,
+    pub place: Place,
+    pub unit: u64,
+    /// Free and total bytes of the disk with the home folder.
+    pub disk: (u64, u64),
+    pub scanned: Option<u64>,
+    pub phase: Phase,
+    pub looking: Option<(u64, u64)>,
+    job: Option<Job>,
+    /// For each kind, the blocks that leave during this cleanup, in a mixed order.
+    leaving: HashMap<usize, Vec<usize>>,
+    pub fates: HashMap<PathBuf, Fate>,
+    pub problem: Option<String>,
+    pub topic: Topic,
+    pub hover: Option<usize>,
+    pub list: List,
+    pub find: Entity<Input>,
+    pub add: Entity<Input>,
+    pub question: Entity<Input>,
+    pub answer: Option<Result<Table, String>>,
+    /// Worktrees that a person unticked on their page.
+    pub trees_off: HashSet<PathBuf>,
+    pub stats: Option<Rc<Stats>>,
+    pub month: Option<usize>,
+    pub day: Option<usize>,
+    pub agent: Option<bool>,
+    pub shine: bool,
+    beating: bool,
+    focus: FocusHandle,
+    _watch: Vec<Subscription>,
+}
+
+/// Turn a method into something a button can call.
+pub fn on(cx: &Context<Shell>, act: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static) -> Click {
+    Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| act(this, window, cx)))
+}
+
+impl Shell {
+    pub fn new(env: Env, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let theme = Theme::of(window.appearance());
+        let find = cx.new(|cx| Input::new("Find a folder or project", "Find a folder or project", false, theme, cx));
+        let add = cx.new(|cx| Input::new("Folder or pattern to keep", "~/code/my-project/**", true, theme, cx));
+        let question = cx.new(|cx| Input::new("Question in SQL", "SELECT …", true, theme, cx));
+        question.update(cx, |q, cx| q.set(crate::stats::QUESTION, cx));
+        let watch = vec![
+            // A button can be gone after it was used. Without this, the keys would go nowhere.
+            cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)),
+            cx.observe_window_appearance(window, |this, window, cx| this.set_theme(Theme::of(window.appearance()), cx)),
+            cx.subscribe(&find, |this, _, typed, cx| {
+                if matches!(typed, Typed::Changed) {
+                    this.list_again(cx);
+                }
+            }),
+            cx.subscribe(&add, |this, input, typed, cx| {
+                if matches!(typed, Typed::Entered) {
+                    let text = input.read(cx).text().to_owned();
+                    this.keep_text(&text, cx);
+                }
+                cx.notify();
+            }),
+            cx.subscribe(&question, |this, _, typed, cx| {
+                if matches!(typed, Typed::Entered) {
+                    this.ask_history(cx);
+                }
+            }),
+        ];
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let shine = !window.gpu_specs().is_some_and(|g| g.is_software_emulated || g.device_name.contains("Basic Render"));
+        let mut this = Self {
+            env,
+            theme,
+            page: Page::Clean,
+            inside: false,
+            model: Model::default(),
+            known: Known::default(),
+            map: Map::default(),
+            place: Place::default(),
+            unit: 1_000_000_000,
+            disk: (0, 0),
+            scanned: None,
+            phase: Phase::Ready,
+            looking: None,
+            job: None,
+            leaving: HashMap::new(),
+            fates: HashMap::new(),
+            problem: None,
+            topic: Topic::Kind(0),
+            hover: None,
+            list: List {
+                open: HashSet::new(),
+                by_age: false,
+                entries: Rc::default(),
+                at: 0,
+                scroll: UniformListScrollHandle::new(),
+                focus: cx.focus_handle().tab_stop(true),
+                scope: Scope::This,
+                until: Until::Forever,
+                parts: None,
+            },
+            find,
+            add,
+            question,
+            answer: None,
+            trees_off: HashSet::new(),
+            stats: None,
+            month: None,
+            day: None,
+            agent: None,
+            shine,
+            beating: false,
+            focus,
+            _watch: watch,
+        };
+        this.disk = bb_platform::free_space(&this.env.home).unwrap_or((0, 0));
+        this.lay_out();
+        this.start(cx);
+        this
+    }
+
+    pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
+        self.theme = theme;
+        for input in [&self.find, &self.add, &self.question] {
+            input.update(cx, |input, cx| {
+                input.theme = theme;
+                cx.notify();
+            });
+        }
+        cx.notify();
+    }
+
+    /// Show the last scan at once, then look again if it is old.
+    fn start(&mut self, cx: &mut Context<Self>) {
+        let env = self.env.clone();
+        let read = cx.background_executor().spawn(async move {
+            let known = Known::read(&env)?;
+            let file = env.data.join("report.json");
+            let scanned = file.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|t| t.as_secs());
+            let report: Option<Report> = std::fs::read(&file).ok().and_then(|text| serde_json::from_slice(&text).ok());
+            let model = report.map(|r| Model::new(Arc::new(r), &env.rules, &known.wishes(), &env.home));
+            Ok::<_, String>((known, model, scanned))
+        });
+        cx.spawn(async move |this, cx| {
+            let read = read.await;
+            let _ = this.update(cx, |this, cx| {
+                match read {
+                    Ok((known, model, scanned)) => {
+                        this.known = known;
+                        let fresh = model.is_some() && scanned.is_some_and(|t| now().saturating_sub(t) < STALE);
+                        if let Some(model) = model {
+                            this.scanned = scanned;
+                            this.set_model(model, cx);
+                        }
+                        if !fresh {
+                            this.look(cx);
+                        }
+                    }
+                    Err(e) => this.problem = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        self.read_agent(cx);
+    }
+
+    fn set_model(&mut self, model: Model, cx: &mut Context<Self>) {
+        self.model = model;
+        if !matches!(self.topic, Topic::Kind(k) if k < self.model.kinds.len()) {
+            self.topic = Topic::Kind(0);
+        }
+        self.lay_out();
+        self.list_again(cx);
+    }
+
+    pub fn lay_out(&mut self) {
+        let (cells, unit) = cells(&self.model, self.disk.0, self.disk.1, BLOCKS);
+        self.unit = unit;
+        self.map = Map::new(cells, &self.model);
+    }
+
+    /// Work out everything again after a wish changed, away from the drawing.
+    pub fn wishes_changed(&mut self, keep_ticks: bool, cx: &mut Context<Self>) {
+        let (env, report) = (self.env.clone(), self.model.report.clone());
+        let work = cx.background_executor().spawn(async move {
+            let known = Known::read(&env)?;
+            let model = Model::new(report, &env.rules, &known.wishes(), &env.home);
+            Ok::<_, String>((known, model))
+        });
+        cx.spawn(async move |this, cx| {
+            let done = work.await;
+            let _ = this.update(cx, |this, cx| {
+                match done {
+                    Ok((known, mut model)) => {
+                        this.known = known;
+                        if keep_ticks {
+                            model.keep_ticks(&this.model);
+                        }
+                        model.set_fate(&this.fates);
+                        this.set_model(model, cx);
+                    }
+                    Err(e) => this.problem = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Change something in the history file, then show what that means.
+    pub fn change(&mut self, change: impl FnOnce(&Store) -> bb_store::Result<()>, keep_ticks: bool, cx: &mut Context<Self>) {
+        match self.env.store().and_then(|s| change(&s).map_err(|e| e.to_string())) {
+            Ok(()) => self.wishes_changed(keep_ticks, cx),
+            Err(e) => self.problem = Some(e),
+        }
+        cx.notify();
+    }
+
+    pub fn change_settings(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
+        let mut settings = self.known.settings.clone();
+        change(&mut settings);
+        self.known.settings = settings.clone();
+        self.change(
+            move |store| {
+                store.save_settings(&settings)?;
+                store.set_mark("settings", now())
+            },
+            true,
+            cx,
+        );
+    }
+
+    pub fn keep(&mut self, keep: Keep, until: Until, cx: &mut Context<Self>) {
+        self.change(move |store| store.keep(&keep, until).map(|_| ()), true, cx);
+    }
+
+    pub fn stop_keeping(&mut self, keep: Keep, cx: &mut Context<Self>) {
+        self.change(move |store| store.stop_keeping(&keep).map(|_| ()), true, cx);
+    }
+
+    pub fn keep_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        if let Some(keep) = bb_engine::keep::read(text, &self.env.home) {
+            self.add.update(cx, |input, cx| input.set("", cx));
+            self.keep(keep, Until::Forever, cx);
+        }
+    }
+
+    // Jobs
+
+    pub fn is_busy(&self) -> bool {
+        matches!(self.phase, Phase::Cleaning(_))
+    }
+
+    pub fn look(&mut self, cx: &mut Context<Self>) {
+        if self.is_busy() || self.looking.is_some() {
+            return;
+        }
+        match Job::start(&self.env.program, &["work", "look"], None) {
+            Ok(job) => {
+                self.job = Some(job);
+                self.looking = Some((0, 0));
+                self.problem = None;
+                self.beat(cx);
+            }
+            Err(e) => self.problem = Some(e),
+        }
+        cx.notify();
+    }
+
+    pub fn clean(&mut self, cx: &mut Context<Self>) {
+        let (items, worktrees) = self.model.going();
+        self.remove(Ticked { items, worktrees }, cx);
+    }
+
+    pub fn remove(&mut self, ticked: Ticked, cx: &mut Context<Self>) {
+        if self.is_busy() || ticked.items.is_empty() && ticked.worktrees.is_empty() {
+            return;
+        }
+        // The answer of a scan that is still running would be about files that are gone.
+        if self.looking.take().is_some()
+            && let Some(job) = self.job.take()
+        {
+            job.stop();
+        }
+        let started = serde_json::to_string(&ticked).map_err(|e| e.to_string()).and_then(|t| Job::start(&self.env.program, &["work", "chosen"], Some(t)));
+        match started {
+            Ok(job) => {
+                self.job = Some(job);
+                self.phase = Phase::Cleaning(Done::default());
+                self.problem = None;
+                self.page = Page::Clean;
+                self.inside = false;
+                self.hover = None;
+                self.lay_out();
+                self.mix_blocks();
+                self.beat(cx);
+            }
+            Err(e) => self.problem = Some(e),
+        }
+        cx.notify();
+    }
+
+    /// Blocks leave from all over their kind, not from left to right.
+    fn mix_blocks(&mut self) {
+        self.leaving.clear();
+        for (i, cell) in self.map.cells.iter().enumerate() {
+            if let Cell::Kind(kind, _) = cell {
+                self.leaving.entry(*kind).or_default().push(i);
+            }
+        }
+        let mut seed = 7usize;
+        for blocks in self.leaving.values_mut() {
+            for i in (1..blocks.len()).rev() {
+                seed = seed.wrapping_mul(16_807) % 2_147_483_647;
+                blocks.swap(i, seed % (i + 1));
+            }
+        }
+    }
+
+    /// Let as many blocks go as the kind has lost by now.
+    fn blocks_leave(&mut self) {
+        let mut left = (*self.map.left).clone();
+        for (kind, blocks) in &self.leaving {
+            let gone = self.model.kinds.get(*kind).map_or(0, |k| ((k.sum.gone + self.unit / 2) / self.unit) as usize);
+            for block in blocks.iter().take(gone) {
+                left.entry(*block).or_insert_with(Instant::now);
+            }
+        }
+        self.map.left = Rc::new(left);
+    }
+
+    /// Read what a job says, as long as one runs.
+    fn beat(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.beating, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(BEAT).await;
+                let go_on = this.update(cx, |this, cx| {
+                    let news = this.job.as_ref().map(Job::news).unwrap_or_default();
+                    if !news.is_empty() || this.map.is_moving() {
+                        cx.notify();
+                    }
+                    for one in news {
+                        this.hear(one, cx);
+                    }
+                    let go_on = this.job.is_some() || this.map.is_moving();
+                    this.beating = go_on;
+                    go_on
+                });
+                if !matches!(go_on, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn hear(&mut self, news: News, cx: &mut Context<Self>) {
+        match news {
+            News::Line(line) => match *line {
+                Line::Progress { folders, files } if self.looking.is_some() => self.looking = Some((folders, files)),
+                Line::Progress { .. } => {}
+                Line::Report(report) => self.new_report(*report, cx),
+                Line::Removed { path, frees } => self.went(path, frees, Fate::Gone),
+                Line::Held { path, frees } => self.went(path, frees, Fate::Held),
+                Line::Left { path, reason } => {
+                    if let Phase::Cleaning(done) = &mut self.phase {
+                        done.left.push((path, reason));
+                    }
+                }
+            },
+            News::End(result) => {
+                self.job = None;
+                self.looking = None;
+                if let Phase::Cleaning(done) = std::mem::take(&mut self.phase) {
+                    self.phase = Phase::Done(done);
+                    self.disk = bb_platform::free_space(&self.env.home).unwrap_or(self.disk);
+                    self.stats = None;
+                    self.wishes_changed(true, cx);
+                }
+                if let Err(e) = result {
+                    self.problem = Some(e);
+                }
+            }
+        }
+    }
+
+    fn went(&mut self, path: PathBuf, frees: u64, fate: Fate) {
+        if let Phase::Cleaning(done) = &mut self.phase {
+            if fate == Fate::Held {
+                done.held += frees
+            } else {
+                done.removed += frees
+            }
+            self.disk.0 = bb_platform::free_space(&self.env.home).map_or(self.disk.0, |d| d.0);
+            let one = HashMap::from([(path.clone(), fate)]);
+            self.model.set_fate(&one);
+            self.fates.insert(path, fate);
+            self.blocks_leave();
+        }
+    }
+
+    fn new_report(&mut self, report: Report, cx: &mut Context<Self>) {
+        self.model.report = Arc::new(report);
+        self.fates.clear();
+        self.phase = Phase::Ready;
+        self.scanned = Some(now());
+        self.disk = bb_platform::free_space(&self.env.home).unwrap_or(self.disk);
+        self.stats = None;
+        let first = self.model.rows.is_empty();
+        self.wishes_changed(!first, cx);
+    }
+
+    /// Put something on hold back, or delete it now.
+    pub fn end_hold(&mut self, id: i64, put_back: bool, cx: &mut Context<Self>) {
+        let program = self.env.program.clone();
+        let work = cx.background_executor().spawn(async move {
+            let id = id.to_string();
+            if put_back { ask(&program, &["restore", &id]) } else { ask(&program, &["drop", &id, "--yes"]) }
+        });
+        cx.spawn(async move |this, cx| {
+            let done = work.await;
+            let _ = this.update(cx, |this, cx| {
+                this.problem = done.err();
+                this.disk = bb_platform::free_space(&this.env.home).unwrap_or(this.disk);
+                this.stats = None;
+                if put_back {
+                    // It is there again, so the last scan is out of date.
+                    this.look(cx);
+                }
+                this.wishes_changed(true, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub fn read_agent(&mut self, cx: &mut Context<Self>) {
+        self.agent_command("status", cx);
+    }
+
+    pub fn agent_command(&mut self, what: &'static str, cx: &mut Context<Self>) {
+        let program = self.env.program.clone();
+        let work = cx.background_executor().spawn(async move { ask(&program, &["agent", what]).and_then(|_| ask(&program, &["agent", "status"])) });
+        cx.spawn(async move |this, cx| {
+            let done = work.await;
+            let _ = this.update(cx, |this, cx| {
+                match done {
+                    Ok(text) => this.agent = Some(text.contains("is on")),
+                    Err(e) if what != "status" => this.problem = Some(e),
+                    Err(_) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // The long list
+
+    pub fn list_again(&mut self, cx: &mut Context<Self>) {
+        let found = self.model.search(self.find.read(cx).text());
+        let mut entries = vec![];
+        for (i, kind) in self.model.kinds.iter().enumerate() {
+            let mut rows: Vec<usize> = kind.rows.clone().filter(|r| found.as_ref().is_none_or(|f| f.contains(r))).collect();
+            if rows.is_empty() {
+                continue;
+            }
+            entries.push(Entry::Kind(i));
+            if found.is_some() || self.list.open.contains(&kind.name) {
+                if self.list.by_age {
+                    rows.sort_by_key(|r| self.model.rows.get(*r).and_then(|r| r.changed));
+                }
+                entries.extend(rows.into_iter().map(Entry::Row));
+            }
+        }
+        self.list.entries = Rc::new(entries);
+        self.list.at = self.list.at.min(self.list.entries.len().saturating_sub(1));
+        cx.notify();
+    }
+
+    pub fn open_kind(&mut self, kind: usize, open: bool, cx: &mut Context<Self>) {
+        let Some(name) = self.model.kinds.get(kind).map(|k| k.name.clone()) else { return };
+        if open {
+            self.list.open.insert(name);
+        } else {
+            self.list.open.remove(&name);
+        }
+        self.list_again(cx);
+    }
+
+    /// Go to "Look inside", at a kind or one of its rows.
+    pub fn look_inside(&mut self, kind: usize, row: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        self.inside = true;
+        self.find.update(cx, |input, cx| input.set("", cx));
+        self.open_kind(kind, true, cx);
+        let first = self.model.kinds.get(kind).map(|k| k.rows.start);
+        let want = row.or(first).map(Entry::Row);
+        let at = self.list.entries.iter().position(|e| Some(*e) == want).unwrap_or(0);
+        self.go_to(at, cx);
+        window.focus(&self.list.focus, cx);
+    }
+
+    pub fn go_to(&mut self, at: usize, cx: &mut Context<Self>) {
+        self.list.at = at.min(self.list.entries.len().saturating_sub(1));
+        self.list.scroll.scroll_to_item(self.list.at, gpui::ScrollStrategy::Nearest);
+        self.list.scope = Scope::This;
+        self.measure(cx);
+        cx.notify();
+    }
+
+    pub fn row_in_view(&self) -> Option<usize> {
+        match self.list.entries.get(self.list.at)? {
+            Entry::Row(row) => Some(*row),
+            Entry::Kind(kind) => self.model.kinds.get(*kind).map(|k| k.rows.start),
+        }
+    }
+
+    /// Find out what the folder in view is made of.
+    fn measure(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.row_in_view().and_then(|r| self.model.rows.get(r)).map(|r| r.path.clone()) else { return };
+        if self.list.parts.as_ref().is_some_and(|(p, _)| *p == path) {
+            return;
+        }
+        self.list.parts = Some((path.clone(), None));
+        let folder = path.clone();
+        let work = cx.background_executor().spawn(async move { bb_scan::parts(&folder) });
+        cx.spawn(async move |this, cx| {
+            let parts = work.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some((now, slot)) = &mut this.list.parts
+                    && *now == path
+                {
+                    *slot = Some(Rc::new(parts));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn list_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let at = self.list.at;
+        let entry = self.list.entries.get(at).copied();
+        match (key, entry) {
+            ("down", _) => self.go_to(at + 1, cx),
+            ("up", _) => self.go_to(at.saturating_sub(1), cx),
+            ("pagedown", _) => self.go_to(at + 15, cx),
+            ("pageup", _) => self.go_to(at.saturating_sub(15), cx),
+            ("home", _) => self.go_to(0, cx),
+            ("end", _) => self.go_to(usize::MAX, cx),
+            ("right", Some(Entry::Kind(kind))) => self.open_kind(kind, true, cx),
+            ("left", Some(Entry::Kind(kind))) => self.open_kind(kind, false, cx),
+            ("left", Some(Entry::Row(row))) => {
+                let kind = self.model.rows.get(row).map(|r| Entry::Kind(r.kind));
+                let at = self.list.entries.iter().position(|e| Some(*e) == kind).unwrap_or(0);
+                self.go_to(at, cx);
+            }
+            ("space", Some(Entry::Kind(kind))) => self.flip_kind(kind, cx),
+            ("space", Some(Entry::Row(row))) => self.flip_row(row, cx),
+            ("enter", Some(Entry::Kind(kind))) => {
+                let open = self.model.kinds.get(kind).is_some_and(|k| self.list.open.contains(&k.name));
+                self.open_kind(kind, !open, cx);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    pub fn flip_kind(&mut self, kind: usize, cx: &mut Context<Self>) {
+        if !self.is_busy() {
+            self.model.flip_kind(kind);
+            self.lay_out();
+            cx.notify();
+        }
+    }
+
+    pub fn flip_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        if !self.is_busy() {
+            let on = self.model.rows.get(row).is_some_and(|r| r.ticked);
+            self.model.tick(row, !on);
+            self.lay_out();
+            cx.notify();
+        }
+    }
+
+    /// The project around a row: its Git repo, or the folder it sits in.
+    pub fn project_of(&self, row: usize) -> Option<PathBuf> {
+        let row = self.model.rows.get(row)?;
+        if let From::Tree(i) = row.from {
+            return self.model.report.worktrees.get(i).map(|w| w.repo.clone());
+        }
+        let mut around = row.path.ancestors().skip(1).take_while(|a| *a != self.env.home && a.parent().is_some());
+        around.find(|a| a.join(".git").exists()).map(Path::to_owned)
+    }
+
+    /// Write the paths of every file in a folder to a file of the person's choice.
+    pub fn save_file_list(&self, folder: PathBuf, cx: &mut Context<Self>) {
+        let asked = cx.prompt_for_new_path(&self.env.home, Some("files.txt"));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(to))) = asked.await else { return };
+            let saved = cx.background_executor().spawn(async move { crate::files::save_list(&folder, &to) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.problem = saved.err().map(|e| format!("The list could not be saved: {e}"));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // Stats
+
+    pub fn read_stats(&mut self, cx: &mut Context<Self>) {
+        if self.stats.is_some() {
+            return;
+        }
+        let env = self.env.clone();
+        let work = cx.background_executor().spawn(async move { Stats::read(&env) });
+        cx.spawn(async move |this, cx| {
+            let stats = work.await;
+            let _ = this.update(cx, |this, cx| {
+                match stats {
+                    Ok(stats) => this.stats = Some(Rc::new(stats)),
+                    Err(e) => this.problem = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn ask_history(&mut self, cx: &mut Context<Self>) {
+        let (file, question) = (self.env.file(), self.question.read(cx).text().to_owned());
+        let work = cx.background_executor().spawn(async move { bb_store::ask(&file, &question) });
+        cx.spawn(async move |this, cx| {
+            let answer = work.await;
+            let _ = this.update(cx, |this, cx| {
+                this.answer = Some(answer);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Every removal, as a table other programs can open.
+    pub fn export(&self, cx: &mut Context<Self>) {
+        let (asked, file) = (cx.prompt_for_new_path(&self.env.home, Some("byebytes.csv")), self.env.file());
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(to))) = asked.await else { return };
+            let saved = cx.background_executor().spawn(async move { bb_store::export(&file, &to) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.problem = saved.err().map(|e| format!("The history could not be saved: {e}"));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn go(&mut self, page: Page, cx: &mut Context<Self>) {
+        to_top(cx);
+        self.page = page;
+        self.inside = false;
+        self.hover = None;
+        if matches!(page, Page::Stats | Page::Schedule) {
+            self.read_stats(cx);
+            if page == Page::Stats && self.answer.is_none() {
+                self.ask_history(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn header(&self, cx: &Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        let hover = t.hover;
+        let own_bar = cfg!(target_os = "macos");
+        let total = crate::words::size(self.disk.1);
+        div()
+            .id("header")
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(54.))
+            .gap(px(22.))
+            .px(px(20.))
+            // Room for the three window buttons.
+            .when(own_bar, |d| d.pl(px(92.)).window_control_area(WindowControlArea::Drag))
+            .border_b_1()
+            .border_color(t.line)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(9.))
+                    .child(logo(*t))
+                    .child(div().id("name").role(Role::Label).aria_label("Byebytes").text_size(px(17.)).font_weight(FontWeight::BOLD).child("Byebytes")),
+            )
+            .child(div().id("pages").role(Role::TabList).aria_label("Pages").flex().gap(px(4.)).children(Page::ALL.iter().enumerate().map(
+                |(i, (page, name))| {
+                    let (page, now, ink) = (*page, self.page == *page, t.ink);
+                    control(("page", i), Role::Tab, *name, t)
+                        .aria_selected(now)
+                        .occlude()
+                        .px(px(12.))
+                        .py(px(7.))
+                        .rounded(px(8.))
+                        .cursor_pointer()
+                        .map(
+                            |d| {
+                                if now {
+                                    d.bg(hover).font_weight(FontWeight::SEMIBOLD)
+                                } else {
+                                    d.text_color(t.ink2).hover(move |s| s.bg(hover).text_color(ink))
+                                }
+                            },
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
+                        .child(*name)
+                },
+            )))
+            .child(div().ml_auto().flex_none().text_size(px(14.)).text_color(t.ink2).child(SharedString::from(match self.looking {
+                Some((0, _)) => "Looking".into(),
+                Some((folders, _)) => format!("Looking, {} so far", crate::words::many(folders, "folder")),
+                None => format!("System disk, {total}"),
+            })))
+    }
+
+    /// Warm light before a cleanup, cool light after it and on the quieter pages.
+    fn backdrop(&self) -> impl IntoElement {
+        let t = self.theme;
+        let hot = match &self.phase {
+            _ if !matches!(self.page, Page::Clean | Page::Keep) => 0.0,
+            Phase::Ready => 1.0,
+            Phase::Done(_) => 0.0,
+            Phase::Cleaning(_) => {
+                let going: usize = self.leaving.values().map(Vec::len).sum();
+                1.0 - self.map.left.len() as f32 / going.max(1) as f32
+            }
+        };
+        let shine = self.shine;
+        canvas(
+            |_, _, _| {},
+            move |area, (), window, _| {
+                window.paint_quad(gpui::fill(area, theme::gradient(155.0, t.ground, t.bg)));
+                if hot > 0.0 {
+                    window.paint_quad(gpui::fill(area, theme::gradient(155.0, t.hot_ground.opacity(hot), t.bg.opacity(hot))));
+                }
+                if !shine {
+                    return;
+                }
+                let mut light = |x: f32, y: f32, w: f32, h: f32, color: gpui::Hsla| {
+                    let at = area.origin + point(area.size.width * x - px(w / 2.), area.size.height * y - px(h / 2.));
+                    let shadows = glow(color, 190., 0.);
+                    window.paint_drop_shadows(gpui::Bounds::new(at, size(px(w), px(h))), gpui::Corners::all(px(h / 2.)), &shadows);
+                };
+                for ([a, b], strength, x) in [(t.hot, hot, 0.60), (t.cool, 1.0 - hot, 0.74)] {
+                    if strength > 0.0 {
+                        light(0.10, 0.02, 420., 280., a.opacity(strength * 0.9));
+                        light(x, -0.04, 620., 260., b.opacity(strength * 0.9));
+                    }
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
+}
+
+/// Every page starts at its top.
+fn to_top(cx: &mut App) {
+    cx.default_global::<Follow>().scroll.set_offset(point(px(0.), px(0.)));
+}
+
+/// Four blocks, one of them leaving. The same as on the icon.
+fn logo(t: Theme) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |area, (), window, _| {
+            let mut block = |x: f32, y: f32, color| {
+                let area = gpui::Bounds::new(area.origin + point(px(x), px(y)), size(px(6.), px(6.)));
+                window.paint_quad(gpui::quad(area, px(1.6), color, px(0.), gpui::transparent_black(), gpui::BorderStyle::default()));
+            };
+            for (x, y) in [(1., 8.), (8., 8.), (1., 15.), (8., 15.)] {
+                block(x, y, t.ink);
+            }
+            // Tilted, so it is drawn as a shape.
+            let (cx, cy, r) = (17.0f32, 4.0f32, 14f32.to_radians());
+            let corner = |x: f32, y: f32| area.origin + point(px(cx + x * r.cos() - y * r.sin()), px(cy + x * r.sin() + y * r.cos()));
+            let mut path = gpui::PathBuilder::fill();
+            path.add_polygon(&[corner(-3., -3.), corner(3., -3.), corner(3., 3.), corner(-3., 3.)], true);
+            if let Ok(path) = path.build() {
+                window.paint_path(path, t.marks[0]);
+            }
+        },
+    )
+    .flex_none()
+    .size(px(22.))
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme;
+        let page = match self.page {
+            Page::Clean if self.inside => self.inside_page(window, cx).into_any_element(),
+            Page::Clean => self.clean_page(window, cx).into_any_element(),
+            Page::Keep => self.keep_page(cx).into_any_element(),
+            Page::Worktrees => self.worktrees_page(cx).into_any_element(),
+            Page::Stats => self.stats_page(cx).into_any_element(),
+            Page::Schedule => self.schedule_page(cx).into_any_element(),
+            Page::Rules => self.rules_page(cx).into_any_element(),
+        };
+        let go = |page: Page| move |this: &mut Self, cx: &mut Context<Self>| this.go(page, cx);
+        let (p1, p2, p3, p4, p5, p6) = (go(Page::Clean), go(Page::Keep), go(Page::Worktrees), go(Page::Stats), go(Page::Schedule), go(Page::Rules));
+        div()
+            .id("window")
+            .role(Role::Application)
+            .aria_label("Byebytes")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|_, _: &NextStop, window, cx| window.focus_next(cx)))
+            .on_action(cx.listener(|_, _: &LastStop, window, cx| window.focus_prev(cx)))
+            .on_action(cx.listener(|this, _: &Back, _, cx| {
+                this.problem = None;
+                this.inside = false;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &Find, window, cx| {
+                this.page = Page::Clean;
+                this.inside = true;
+                window.focus(&gpui::Focusable::focus_handle(&this.find, cx), cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &LookAgain, _, cx| this.look(cx)))
+            .on_action(|_: &CloseWindow, window: &mut Window, _: &mut App| window.remove_window())
+            .on_action(cx.listener(move |this, _: &Page1, _, cx| p1(this, cx)))
+            .on_action(cx.listener(move |this, _: &Page2, _, cx| p2(this, cx)))
+            .on_action(cx.listener(move |this, _: &Page3, _, cx| p3(this, cx)))
+            .on_action(cx.listener(move |this, _: &Page4, _, cx| p4(this, cx)))
+            .on_action(cx.listener(move |this, _: &Page5, _, cx| p5(this, cx)))
+            .on_action(cx.listener(move |this, _: &Page6, _, cx| p6(this, cx)))
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(t.bg)
+            .text_color(t.ink)
+            .font_family(theme::ui())
+            .font_features(gpui::FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+            .text_size(px(15.))
+            .line_height(px(22.))
+            .child(self.backdrop())
+            .child(self.header(cx))
+            .children(self.problem.clone().map(|text| self.trouble(text, cx)))
+            .child(div().relative().flex_1().min_h_0().w_full().child(page))
+    }
+}
+
+impl Shell {
+    /// Something went wrong. Say what, and let it be closed.
+    fn trouble(&self, text: String, cx: &Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        div()
+            .id("trouble")
+            .role(Role::Alert)
+            .aria_label(SharedString::from(text.clone()))
+            .flex()
+            .items_center()
+            .gap(px(16.))
+            .mx(px(28.))
+            .mt(px(16.))
+            .px(px(16.))
+            .py(px(10.))
+            .rounded(px(12.))
+            .bg(t.solid)
+            .border_1()
+            .border_color(t.mark(2))
+            .child(div().flex_1().min_w_0().child(SharedString::from(text)))
+            .child(crate::parts::button(
+                "close-trouble",
+                "Close",
+                crate::parts::Look::Small,
+                true,
+                t,
+                on(cx, |this, _, cx| {
+                    this.problem = None;
+                    cx.notify();
+                }),
+            ))
+    }
+}

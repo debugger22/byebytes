@@ -8,6 +8,7 @@ use crate::{
 use bb_engine::{
     Choice, Engine, Outcome,
     bb_store::{Every, Found, Settings, Store, now},
+    talk::{Line, Ticked},
 };
 use bb_scan::{Progress, Report, Scanner, real_path};
 use clap::{Args, Subcommand, ValueEnum};
@@ -261,37 +262,6 @@ pub fn work(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, work: &Work) -> Re
     });
     run.map_err(|e| e.to_string())?;
     Ok(format!("{{\"freed\":{freed},\"left\":{left}}}\n"))
-}
-
-/// One line of what the window reads.
-#[derive(serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Line {
-    Progress {
-        folders: u64,
-        files: u64,
-    },
-    Report(Box<Report>),
-    Removed {
-        path: PathBuf,
-        frees: u64,
-    },
-    Held {
-        path: PathBuf,
-        frees: u64,
-    },
-    /// It stayed where it was.
-    Left {
-        path: PathBuf,
-        reason: String,
-    },
-}
-
-/// What is ticked in the window, exactly as the report described it.
-#[derive(Default, serde::Deserialize, serde::Serialize)]
-pub struct Ticked {
-    pub items: Vec<bb_scan::Item>,
-    pub worktrees: Vec<bb_scan::Worktree>,
 }
 
 fn say(line: &Line) {

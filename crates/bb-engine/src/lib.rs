@@ -9,6 +9,7 @@ mod files;
 mod hold;
 pub mod keep;
 mod sure;
+pub mod talk;
 mod users;
 
 use bb_platform::FileId;
@@ -199,7 +200,17 @@ pub struct Engine {
     home: PathBuf,
     /// A safety net for tests: nothing outside this folder may be touched.
     only_inside: Option<PathBuf>,
-    _lock: fs::File,
+    _lock: Lock,
+}
+
+/// Held while an engine is open, so that only one program removes anything.
+struct Lock(fs::File);
+
+impl Drop for Lock {
+    /// Closing the file is not enough: a `git` that is just being started may still have it open.
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
 }
 
 impl Engine {
@@ -213,6 +224,7 @@ impl Engine {
         let data = bb_scan::real_path(data).ok_or_else(|| Error::Refused(format!("{} could not be opened", data.display())))?;
         let lock = fs::OpenOptions::new().create(true).truncate(false).write(true).open(data.join("lock")).map_err(files)?;
         lock.try_lock().map_err(|_| Error::Busy)?;
+        let lock = Lock(lock);
         let store = Store::open(&data.join("history.db"))?;
         let engine = Self { store, home: bb_scan::real_path(home).unwrap_or_else(|| home.to_owned()), data, only_inside, _lock: lock };
         engine.recover()?;

@@ -62,6 +62,25 @@ const VIEWS: &str = "
         SELECT datetime(time, 'unixepoch', 'localtime') AS at, free AS bytes, total FROM main.disk_samples;
 ";
 
+/// Write every removal to a CSV file.
+pub fn export(file: &Path, to: &Path) -> std::result::Result<(), String> {
+    use std::io::Write;
+    let text = |e: rusqlite::Error| e.to_string();
+    let db = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(text)?;
+    db.execute_batch(VIEWS).map_err(text)?;
+    let mut asked = db.prepare("SELECT removed_at, kind, name, path, bytes, files FROM removed ORDER BY removed_at").map_err(text)?;
+    let mut rows = asked.query([]).map_err(text)?;
+    let mut out = std::io::BufWriter::new(std::fs::File::create(to).map_err(|e| e.to_string())?);
+    writeln!(out, "removed_at,kind,name,path,bytes,files").map_err(|e| e.to_string())?;
+    while let Some(row) = rows.next().map_err(text)? {
+        let quoted = |i: usize| row.get::<_, String>(i).map(|t| format!("\"{}\"", t.replace('"', "\"\"")));
+        let number = |i: usize| row.get::<_, i64>(i);
+        let line = (|| Ok(format!("{},{},{},{},{},{}", quoted(0)?, quoted(1)?, quoted(2)?, quoted(3)?, number(4)?, number(5)?)))().map_err(text)?;
+        writeln!(out, "{line}").map_err(|e| e.to_string())?;
+    }
+    out.flush().map_err(|e| e.to_string())
+}
+
 /// Answer a question in SQL. The file is opened for reading only, so no question can change it.
 pub fn ask(file: &Path, question: &str) -> std::result::Result<Table, String> {
     let words = |e: rusqlite::Error| match e {
@@ -279,6 +298,11 @@ mod tests {
             assert!(ask(&file, bad).is_err(), "{bad}");
         }
         assert_eq!(store.totals().unwrap().removed, 1);
+        let csv = file.with_extension("csv");
+        remove(&mut store, one, "/with \"quotes\", and commas", 1, 2);
+        export(&file, &csv).unwrap();
+        let text = std::fs::read_to_string(csv).unwrap();
+        assert!(text.lines().count() == 3 && text.contains(r#""/with ""quotes"", and commas",2,1"#), "{text}");
         assert_eq!(ask(&file, &format!("SELECT count(*) FROM ({many})")), Err("That took too long.".into()));
     }
 }

@@ -1,5 +1,5 @@
 [workspace]
-members = ["apps/agent", "crates/*", "apps/cli"]
+members = ["apps/agent", "apps/cli", "apps/desktop", "crates/*"]
 exclude = ["spikes"]
 resolver = "3"
 
@@ -22,6 +22,9 @@ libc = "0.2"
 rayon = "1"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 block2 = "0.6"
+# These two change a lot between versions, so they move together and on purpose.
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
 jiff = "1"
 ksni = { version = "0.4", default-features = false, features = ["zruntime", "blocking"] }
 notify-rust = "4.19"
@@ -37,6 +40,7 @@ tao = "0.38"
 tauri-winrt-notification = "0.9"
 toml = "1"
 tray-icon = "0.29"
+unicode-segmentation = "1"
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Power", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse"] }
 
 [workspace.lints.rust]

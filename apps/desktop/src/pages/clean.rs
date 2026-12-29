@@ -1,0 +1,389 @@
+//! Clean up: how much can go, what it is, and where it sits on the disk.
+
+use super::{line, page, quiet};
+use crate::{
+    control::{Control, control},
+    map::group_number,
+    model::{Fate, From, Kind, Row},
+    parts::{Look, Tick, button, check, headline, link, mono, say, swatch},
+    shell::{Phase, Shell, Topic, on},
+    words::{ago, exact, many, size},
+};
+use bb_engine::bb_store::{Keep, Until, now};
+use bb_rules::Group;
+use gpui::{AnyElement, Context, FontWeight, IntoElement, MouseMoveEvent, Role, SharedString, Window, div, prelude::*, px};
+
+const GROUPS: [&str; 3] = ["Rebuilds itself", "Downloads again", "Look first"];
+
+/// What to expect, in one sentence, for the kinds most people have. The rest say what brings them back.
+pub fn how(kind: &Kind) -> String {
+    let known = match kind.rules.first().map(String::as_str).unwrap_or_default() {
+        "rust-target" | "rust-shared-target" => "Comes back the next time you run cargo build. Expect the first build to be slow.",
+        "node-modules" => "Installing brings them back from the lockfile.",
+        "worktree" => "Nothing in them is missing from Git. They are held for 7 days first, so you can put them back.",
+        "simulator-devices" => "Remove these in Xcode, or with: xcrun simctl delete unavailable",
+        "android-emulators" => "Remove these in Android Studio, in the Device Manager.",
+        _ => "",
+    };
+    if !known.is_empty() {
+        return known.into();
+    }
+    let back = kind.back.trim_end_matches('.');
+    match kind.group {
+        Group::Report => "Only its size is shown. Byebytes never removes it.".into(),
+        _ if kind.tool_only => "Only the tool that made it can remove it safely.".into(),
+        Group::Look => format!("Held for 7 days first, so you can put it back. After that: {back}."),
+        _ => format!("To get it back: {back}."),
+    }
+}
+
+impl Shell {
+    fn words(&self) -> (Vec<String>, String) {
+        let (free, going) = (self.disk.0, &self.model.sum);
+        let space = size(free);
+        match &self.phase {
+            Phase::Ready if self.scanned.is_none() && self.looking.is_some() => {
+                let folders = self.looking.map_or(0, |l| l.0);
+                (vec!["Looking".into(), "around.".into()], format!("{} so far. You have {space} free.", many(folders, "folder")))
+            }
+            Phase::Ready if self.model.rows.is_empty() => (vec!["All".into(), "clean.".into()], format!("You have {space} free, and nothing to remove.")),
+            Phase::Ready if going.going == 0 => (vec!["0 GB".into(), "can go.".into()], format!("You have {space} free. Tick something below to get more.")),
+            Phase::Ready => {
+                let soon = size(free + going.going - going.held_first);
+                let later = if going.held_first > 0 { format!(" {} more follows after 7 days on hold.", size(going.held_first)) } else { String::new() };
+                (vec![size(going.going), "can go.".into()], format!("You have {space} free. After this you will have {soon}.{later}"))
+            }
+            Phase::Cleaning(done) => {
+                (vec![space, "free.".into()], format!("{} removed so far. Only files that can be made again.", size(done.removed + done.held)))
+            }
+            Phase::Done(done) => {
+                let held = if done.held > 0 { format!(" {} is on hold for 7 days.", size(done.held)) } else { String::new() };
+                let left = if done.left.is_empty() { String::new() } else { format!(" {} stayed where they were.", many(done.left.len() as u64, "place")) };
+                (vec![space, "free.".into()], format!("{} removed.{held}{left} Everything you wrote is still here.", size(done.removed)))
+            }
+        }
+    }
+
+    pub fn clean_button(&self, cx: &Context<Self>) -> Control {
+        let t = &self.theme;
+        match self.phase {
+            Phase::Ready => {
+                let going = self.model.sum.going;
+                let label = if going == 0 { "Nothing is ticked".into() } else { format!("Clean {}", size(going)) };
+                button("clean", label, Look::Main, going > 0, t, on(cx, |this, _, cx| this.clean(cx)))
+            }
+            Phase::Cleaning(_) => button("clean", "Cleaning", Look::Main, false, t, on(cx, |_, _, _| {})),
+            Phase::Done(_) => button("clean", "Look again", Look::Plain, true, t, on(cx, |this, _, cx| this.look(cx))).h(px(48.)),
+        }
+    }
+
+    pub fn clean_page(&self, _: &Window, cx: &Context<Self>) -> impl IntoElement {
+        let (big, small) = self.words();
+        let t = &self.theme;
+        let left = div()
+            .flex_none()
+            .w(px(340.))
+            .flex()
+            .flex_col()
+            .gap(px(18.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(headline("big", &big, 66., t))
+                    .child(say("small", small).text_size(px(16.)).line_height(px(23.)).text_color(t.ink2)),
+            )
+            .child(
+                div().flex().flex_col().gap(px(8.)).child(self.clean_button(cx).w_full().h(px(52.))).child(
+                    button("inside", "Look inside before you clean", Look::Plain, !self.model.rows.is_empty(), t, {
+                        on(cx, |this, window, cx| {
+                            let kind = if let Topic::Kind(k) = this.topic { k } else { 0 };
+                            this.look_inside(kind, None, window, cx);
+                        })
+                    })
+                    .w_full(),
+                ),
+            )
+            .child(self.groups(cx));
+        let right = div().flex_1().min_w_0().flex().flex_col().gap(px(16.)).child(self.disk_map(cx)).child(self.legend()).child(match self.topic {
+            Topic::Kind(kind) => self.details(kind, cx),
+            Topic::Held => self.holds(cx),
+        });
+        page("clean-page", cx).child(div().flex().items_start().gap(px(40.)).max_w(px(1400.)).mx_auto().child(left).child(right))
+    }
+
+    fn groups(&self, cx: &Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        let mut all: Vec<AnyElement> = vec![];
+        for (g, name) in GROUPS.iter().enumerate() {
+            let kinds: Vec<(usize, &Kind)> = self.model.kinds.iter().enumerate().filter(|(_, k)| group_number(k.group) == g).collect();
+            if kinds.is_empty() {
+                continue;
+            }
+            let total: u64 = kinds.iter().map(|(_, k)| k.sum.left()).sum();
+            let head = div()
+                .id(("group", g))
+                .role(Role::Heading)
+                .aria_level(2)
+                .aria_label(SharedString::from(format!("{name}, {}", size(total))))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .px(px(8.))
+                .py(px(4.))
+                .font_weight(FontWeight::BOLD)
+                .child(swatch(g, t))
+                .child(div().flex_1().child(*name))
+                .child(size(total));
+            let rows = kinds.into_iter().map(|(i, kind)| self.kind_row(i, kind, cx).into_any_element());
+            all.push(div().flex().flex_col().child(head).children(rows).into_any_element());
+        }
+        if !self.known.held.is_empty() {
+            all.push(self.held_row(cx).into_any_element());
+        }
+        div().flex().flex_col().gap(px(12.)).children(all)
+    }
+
+    fn kind_row(&self, i: usize, kind: &Kind, cx: &Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        let sum = &kind.sum;
+        let free = sum.all_count - sum.kept_count;
+        let all_gone = sum.gone > 0 && sum.left() == 0;
+        let state = match () {
+            () if kind.tool_only || free == 0 || all_gone => Tick::Fixed,
+            () if sum.going_count == 0 => Tick::Off,
+            () if sum.going_count == free => Tick::On,
+            () => Tick::Some,
+        };
+        let right = match () {
+            () if free == 0 => "Kept".into(),
+            () if all_gone => "Removed".into(),
+            () if sum.going > 0 => size(sum.going),
+            () => size(sum.left()),
+        };
+        let note = if sum.going_count > 0 && sum.going_count < free { format!("{} of {free}", sum.going_count) } else { String::new() };
+        let hover = t.hover;
+        let label = format!("{}, {right} {note}", kind.name);
+        div()
+            .id(("kind", i))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .px(px(8.))
+            .rounded(px(8.))
+            .when(self.topic == Topic::Kind(i), |d| d.bg(hover))
+            .hover(move |s| s.bg(hover))
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                if *over {
+                    this.topic = Topic::Kind(i);
+                }
+                this.hover = over.then_some(i);
+                cx.notify();
+            }))
+            .child(check(("tick", i), SharedString::from(format!("Remove {}", kind.name)), state, t.mark(group_number(kind.group)), t, {
+                on(cx, move |this, _, cx| this.flip_kind(i, cx))
+            }))
+            .child(
+                control(("look", i), Role::Button, label, t)
+                    .rounded(px(6.))
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(10.))
+                    .py(px(4.5))
+                    .cursor_pointer()
+                    .on_click(on(cx, move |this, window, cx| {
+                        this.topic = Topic::Kind(i);
+                        this.look_inside(i, None, window, cx);
+                    }))
+                    .child(div().flex_1().min_w_0().truncate().child(SharedString::from(kind.name.clone())))
+                    .child(quiet(note, t).text_size(px(14.)))
+                    .child(quiet(right, t)),
+            )
+    }
+
+    fn held_row(&self, cx: &Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        let total: u64 = self.known.held.iter().map(|h| h.what.frees).sum();
+        let hover = t.hover;
+        control("held", Role::Button, format!("On hold, {}", size(total)), t)
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(8.))
+            .font_weight(FontWeight::BOLD)
+            .cursor_pointer()
+            .when(self.topic == Topic::Held, |d| d.bg(hover))
+            .hover(move |s| s.bg(hover))
+            .on_click(on(cx, |this, _, cx| {
+                this.topic = Topic::Held;
+                cx.notify();
+            }))
+            .child(div().flex_none().size(px(16.)).rounded(px(4.)).border_2().border_color(t.kept))
+            .child(div().flex_1().child("On hold"))
+            .child(size(total))
+    }
+
+    fn disk_map(&self, cx: &Context<Self>) -> impl IntoElement {
+        let sum = &self.model.sum;
+        let label = format!("Disk map: {} ticked to go, {} kept by you, {} free", size(sum.going), size(sum.kept), size(self.disk.0));
+        let only = if matches!(self.phase, Phase::Ready) { self.hover } else { None };
+        div()
+            .id("map")
+            .role(Role::Image)
+            .aria_label(SharedString::from(label))
+            .w_full()
+            .cursor_pointer()
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                let over = this.map.kind_at(event.position, this.place.get());
+                if over != this.hover {
+                    this.hover = over;
+                    if let Some(kind) = over {
+                        this.topic = Topic::Kind(kind);
+                    }
+                    cx.notify();
+                }
+            }))
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                if !over {
+                    this.hover = None;
+                    cx.notify();
+                }
+            }))
+            .on_click(on(cx, |this, window, cx| {
+                if let Some(kind) = this.hover {
+                    this.look_inside(kind, None, window, cx);
+                }
+            }))
+            .child(self.map.draw(self.theme, only, self.shine, self.place.clone()))
+    }
+
+    fn legend(&self) -> impl IntoElement {
+        let t = &self.theme;
+        let one =
+            |name: &'static str, block: gpui::Div| div().flex().items_center().gap(px(7.)).child(block.flex_none().size(px(13.)).rounded(px(4.))).child(name);
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_x(px(20.))
+            .gap_y(px(6.))
+            .text_size(px(14.))
+            .text_color(t.ink2)
+            .child(div().flex_1().child(SharedString::from(format!("One block is {}", size(self.unit)))))
+            .child(one("Kept by you", div().bg(t.stay).border_2().border_color(t.kept)))
+            .child(one("Your files and apps", div().bg(t.stay)))
+            .child(one("Free", div().border_1().border_color(t.free)))
+    }
+
+    /// The largest folders of one kind.
+    fn details(&self, i: usize, cx: &Context<Self>) -> AnyElement {
+        let t = &self.theme;
+        let Some(kind) = self.model.kinds.get(i) else { return div().into_any_element() };
+        let rows: Vec<(usize, &Row)> = kind.rows.clone().take(3).filter_map(|r| self.model.rows.get(r).map(|row| (r, row))).collect();
+        let total = if kind.sum.going > 0 { kind.sum.going } else { kind.sum.left() };
+        let more = if kind.rows.len() > 3 { format!("See all {}", kind.rows.len()) } else { "See what is inside".into() };
+        div()
+            .mt(px(8.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .id("topic")
+                            .role(Role::Heading)
+                            .aria_level(2)
+                            .aria_label(SharedString::from(format!("{}, {}", kind.name, size(total))))
+                            .flex()
+                            .justify_between()
+                            .gap(px(16.))
+                            .text_size(px(25.))
+                            .line_height(px(30.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(SharedString::from(kind.name.clone()))
+                            .child(size(total)),
+                    )
+                    .child(say("topic-how", how(kind)).text_size(px(16.)).text_color(t.ink2)),
+            )
+            .child(div().children(rows.into_iter().map(|(r, row)| self.detail_row(r, row, cx))))
+            .child(div().flex().child(link("more", more, t, on(cx, move |this, window, cx| this.look_inside(i, None, window, cx)))))
+            .into_any_element()
+    }
+
+    fn detail_row(&self, r: usize, row: &Row, cx: &Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        let state = match row.fate {
+            Fate::Kept => "Kept".into(),
+            Fate::Gone => "Removed".into(),
+            Fate::Held => "On hold".into(),
+            Fate::Free => ago(row.changed, now()),
+        };
+        let path = row.path.clone();
+        line(t)
+            .id(("detail", r))
+            .role(Role::ListItem)
+            .aria_label(SharedString::from(format!("{}, {state}, {}", row.shown, exact(row.frees))))
+            .gap(px(18.))
+            .min_h(px(42.))
+            .when(row.fate != Fate::Free, |d| d.opacity(0.72))
+            .child(mono(row.shown.clone()).flex_1().min_w_0().truncate())
+            .child(quiet(state, t).flex_none().w(px(110.)))
+            .child(div().flex_none().w(px(70.)).text_right().child(exact(row.frees)))
+            .child(div().flex_none().w(px(62.)).flex().justify_end().when(row.fate == Fate::Free && !self.is_busy(), |d| {
+                d.child(button(("keep", r), "Keep", Look::Small, true, t, on(cx, move |this, _, cx| this.keep(Keep::Path(path.clone()), Until::Forever, cx))))
+            }))
+    }
+
+    /// What can still be put back.
+    fn holds(&self, cx: &Context<Self>) -> AnyElement {
+        let t = &self.theme;
+        let total: u64 = self.known.held.iter().map(|h| h.what.frees).sum();
+        let words = "Moved out of the way, and deleted when the time is over. Their space comes back then.";
+        div()
+            .mt(px(8.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(div().flex().justify_between().child(crate::parts::heading("holds", "On hold")).child(crate::parts::heading("holds-size", size(total))))
+            .child(say("holds-how", words).text_size(px(16.)).text_color(t.ink2))
+            .child(div().children(self.known.held.iter().enumerate().map(|(i, held)| {
+                let days = held.what.hold_until.map_or(0, |u| u.saturating_sub(now()).div_ceil(86_400));
+                let id = held.id;
+                line(t)
+                    .id(("hold", i))
+                    .gap(px(14.))
+                    .min_h(px(46.))
+                    .child(mono(crate::words::short(&held.what.path, &self.env.home)).flex_1().min_w_0().truncate())
+                    .child(quiet(if days == 0 { "Goes today".into() } else { format!("{} left", many(days, "day")) }, t).flex_none())
+                    .child(div().flex_none().w(px(70.)).text_right().child(exact(held.what.frees)))
+                    .child(button(("back", i), "Put back", Look::Small, true, t, on(cx, move |this, _, cx| this.end_hold(id, true, cx))))
+                    .child(button(("drop", i), "Delete now", Look::Small, true, t, on(cx, move |this, _, cx| this.end_hold(id, false, cx))))
+            })))
+            .into_any_element()
+    }
+
+    /// Notes and evidence of a row, for the page with all the details.
+    pub fn facts(&self, row: &Row) -> (Vec<String>, Vec<String>, String) {
+        let report = &self.model.report;
+        match row.from {
+            From::Item(i) => report.items.get(i).map(|i| (i.evidence.clone(), i.notes.clone(), i.restore.clone())),
+            From::Tree(i) => report.worktrees.get(i).map(|w| {
+                let mut facts =
+                    vec!["Nothing in it is uncommitted".into(), "Every commit is on a branch, a tag or a remote".into(), "Nobody has it open".into()];
+                if let Some(branch) = &w.branch {
+                    facts.push(format!("The branch {branch} stays in Git"));
+                }
+                let add = w.branch.as_ref().map_or("git worktree add".into(), |b| format!("git worktree add {} {b}", row.shown));
+                (facts, vec![], add)
+            }),
+        }
+        .unwrap_or_default()
+    }
+}
