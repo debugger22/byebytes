@@ -56,19 +56,14 @@ fn find<'a>(all: &'a [Worktree], name: &str) -> &'a Worktree {
     all.iter().find(|w| w.path.ends_with(name)).unwrap_or_else(|| panic!("{name} not found"))
 }
 
-/// Windows cannot say which folders are in use yet, so nothing there may count as finished.
 fn expect(tree: &Worktree, reasons: &[Reason]) {
-    let mut want = reasons.to_vec();
-    if cfg!(windows) && !tree.missing {
-        want.insert(0, Reason::Unsure);
-    }
     let sort = |v: &[Reason]| {
         let mut v: Vec<_> = v.iter().map(|r| format!("{r:?}")).collect();
         v.sort();
         v
     };
-    assert_eq!(sort(&tree.reasons), sort(&want), "{tree:?}");
-    assert_eq!(tree.finished, want.is_empty() && !tree.missing);
+    assert_eq!(sort(&tree.reasons), sort(reasons), "{tree:?}");
+    assert_eq!(tree.finished, reasons.is_empty() && !tree.missing);
 }
 
 #[test]

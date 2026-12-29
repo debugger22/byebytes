@@ -33,7 +33,7 @@ pub fn items() -> Answer {
         _ => return Answer::NotRunning,
     }
     match ask(&["system", "df", "--format", "{{json .}}"], 40) {
-        Some((0, out)) => Answer::Items(String::from_utf8_lossy(&out).lines().filter_map(parse).collect()),
+        Some((0, out)) => Answer::Items(String::from_utf8_lossy(&out).lines().filter_map(parse).filter(|d| d.used > 0).collect()),
         _ => Answer::Silent,
     }
 }

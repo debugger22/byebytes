@@ -238,7 +238,7 @@ Scanner, rule engine, honest sizes, and `byebytes scan`. The code that deletes d
 
 **Done when:** people agree with every item it lists on their own computer, a full scan takes under a minute, and none of the look-alike folders match.
 
-**So far:** the scanner and `byebytes scan` work, and every rule is tested on six systems. A scan covering 4.2 million files took 36 seconds. Still to do: Windows cannot yet tell which folders are in use, so it never calls a worktree finished. It also does not yet see hard links or compressed files there.
+**So far:** the scanner and `byebytes scan` work, and every rule is tested on six systems. A scan covering 4.2 million files took 36 seconds. Docker was checked against real copies on Linux and Windows.
 
 ### Phase 2: Remove safely, worktrees first
 Plan, Keep, last-moment checks, journal, 7-day hold, restore, and `byebytes clean`.

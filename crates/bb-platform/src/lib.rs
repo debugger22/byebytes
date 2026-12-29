@@ -24,7 +24,7 @@ pub const SYSTEM: &str = if cfg!(target_os = "macos") {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct FileId {
     pub device: u64,
-    pub number: u64,
+    pub number: u128,
 }
 
 /// Which disk a file is on, so a scan never crosses onto another one.
@@ -39,25 +39,21 @@ pub fn device(meta: &Metadata) -> u64 {
 }
 
 /// The space a file really takes, which is less than its length for sparse or compressed files.
-pub fn space_used(meta: &Metadata) -> u64 {
-    #[cfg(unix)]
-    return std::os::unix::fs::MetadataExt::blocks(meta) * 512;
-    #[cfg(not(unix))]
-    meta.len()
+#[cfg(unix)]
+fn space_used(meta: &Metadata) -> u64 {
+    std::os::unix::fs::MetadataExt::blocks(meta) * 512
 }
 
-/// For a file with several names: which file it is, and how many names it has.
-pub fn links(meta: &Metadata) -> Option<(FileId, u64)> {
+/// Which file or folder this really is, whatever it is called. Links are not followed.
+pub fn identity(path: &Path) -> Option<FileId> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        (meta.nlink() > 1).then(|| (FileId { device: meta.dev(), number: meta.ino() }, meta.nlink()))
+        let meta = std::fs::symlink_metadata(path).ok()?;
+        Some(FileId { device: meta.dev(), number: meta.ino().into() })
     }
-    #[cfg(not(unix))]
-    {
-        let _ = meta;
-        None
-    }
+    #[cfg(windows)]
+    win::File::open(path)?.id()
 }
 
 /// The part of a file that no copy-on-write clone shares. `None` when the system cannot say.
@@ -127,14 +123,22 @@ fn list_one_by_one(folder: &Path) -> io::Result<Listing> {
             listing.unreadable += 1;
             continue;
         };
-        let used = if meta.is_dir() { 0 } else { space_used(&meta) };
+        #[cfg(unix)]
+        let (used, links) = {
+            use std::os::unix::fs::MetadataExt;
+            let id = FileId { device: meta.dev(), number: meta.ino().into() };
+            (space_used(&meta), (meta.nlink() > 1).then_some((id, meta.nlink())))
+        };
+        #[cfg(windows)]
+        let (used, links) = if meta.is_dir() { (0, None) } else { win::size_and_links(&entry.path()).unwrap_or((meta.len(), None)) };
+        let used = if meta.is_dir() { 0 } else { used };
         listing.entries.push(Entry {
             name: entry.file_name(),
             is_folder: meta.is_dir(),
             placeholder: is_placeholder(&meta),
             used,
             private: if used == 0 { 0 } else { private_size(&entry.path()).map_or(used, |p| p.min(used)) },
-            links: if meta.is_dir() { None } else { links(&meta) },
+            links: if meta.is_dir() { None } else { links },
             changed: meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs()),
         });
     }
@@ -242,7 +246,7 @@ mod bulk {
             placeholder: flags & IN_CLOUD != 0,
             used,
             private: if returned[4] & PRIVATE != 0 { private.min(used) } else { used },
-            links: (names > 1).then_some((FileId { device, number }, names)),
+            links: (names > 1).then_some((FileId { device, number: number.into() }, names)),
             changed: if changed > i64::MAX as u64 { 0 } else { changed },
         })
     }
@@ -264,18 +268,37 @@ pub fn free_space(path: &Path) -> Option<(u64, u64)> {
         #[allow(clippy::unnecessary_cast)]
         Some((s.f_bavail as u64 * block, s.f_blocks as u64 * block))
     }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        None
-    }
+    #[cfg(windows)]
+    win::free_space(path)
+}
+
+/// A running program.
+#[derive(Clone, Debug, Default)]
+pub struct Process {
+    pub id: u32,
+    pub name: String,
+    /// The file it was started from.
+    pub program: Option<PathBuf>,
+    /// The folder it is working in.
+    pub folder: Option<PathBuf>,
+    /// Files and folders it has open. Not filled in on Windows, which refuses to move a folder
+    /// while something inside it is open.
+    pub open: Vec<PathBuf>,
+}
+
+/// Every program this user may ask about. `None` when the system cannot say, which must never be
+/// read as "nothing is running". Listing open files takes longer, so it is optional.
+pub fn processes(with_open_files: bool) -> Option<Vec<Process>> {
+    let found = list_processes(with_open_files)?;
+    // This program is always running, so an answer without it, or without its folder, is wrong.
+    let own = found.iter().find(|p| p.id == std::process::id())?;
+    own.folder.as_ref()?;
+    Some(found)
 }
 
 /// The folders that running programs are working in, such as an open terminal or a coding agent.
-/// Only programs this user may ask about are included. `None` when the system cannot say, which
-/// must never be read as "nothing is in use".
 pub fn folders_in_use() -> Option<Vec<PathBuf>> {
-    let mut found = in_use()?;
+    let mut found: Vec<PathBuf> = processes(false)?.into_iter().filter_map(|p| p.folder).filter(|f| f.parent().is_some()).collect();
     found.sort();
     found.dedup();
     Some(found)
@@ -295,52 +318,179 @@ pub fn is_placeholder(meta: &Metadata) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn in_use() -> Option<Vec<PathBuf>> {
-    use std::{ffi::CStr, mem::size_of, os::unix::ffi::OsStrExt};
+fn list_processes(with_open_files: bool) -> Option<Vec<Process>> {
+    use std::mem::size_of;
     // SAFETY: a null buffer asks only for the count.
     let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
-    let mut pids = vec![0i32; usize::try_from(count).unwrap_or(0) + 64];
-    let bytes = i32::try_from(pids.len() * size_of::<i32>()).unwrap_or(0);
+    let mut pids = vec![0i32; usize::try_from(count).ok()? + 64];
+    let bytes = i32::try_from(pids.len() * size_of::<i32>()).ok()?;
     // SAFETY: `pids` has room for `bytes` bytes.
     let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
-    pids.truncate(usize::try_from(count).unwrap_or(0));
-    let size = i32::try_from(size_of::<libc::proc_vnodepathinfo>()).unwrap_or(0);
-    if pids.is_empty() {
-        return None;
+    pids.truncate(usize::try_from(count).ok()?);
+    let one = |pid: i32| {
+        let folder = mac::ask::<libc::proc_vnodepathinfo>(pid, libc::PROC_PIDVNODEPATHINFO).and_then(|i| mac::path(&i.pvi_cdir.vip_path));
+        let mut buffer = [0u8; 4096];
+        // SAFETY: `buffer` is as long as the length passed.
+        let length = unsafe { libc::proc_pidpath(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
+        let program = usize::try_from(length).ok().and_then(|n| buffer.get(..n)).filter(|b| !b.is_empty()).map(mac::to_path);
+        let name = program.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let open = if with_open_files { mac::open_files(pid) } else { vec![] };
+        Process { id: pid.unsigned_abs(), name, program, folder, open }
+    };
+    Some(pids.into_iter().filter(|p| *p > 0).map(one).filter(|p| p.folder.is_some() || p.program.is_some()).collect())
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use std::{ffi::OsStr, mem::size_of, os::unix::ffi::OsStrExt, path::PathBuf};
+
+    const OPEN_FILES: i32 = 1; // PROC_PIDLISTFDS
+    const OPEN_FILE_PATH: i32 = 2; // PROC_PIDFDVNODEPATHINFO
+    const IS_FILE: u32 = 1; // PROX_FDTYPE_VNODE
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct OpenFile {
+        number: i32,
+        kind: u32,
     }
-    let found = pids
-        .into_iter()
-        .filter_map(|pid| {
-            let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
-            // SAFETY: `info` is the struct this request fills in, and `size` is its size.
-            let got = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, (&raw mut info).cast(), size) };
-            if got != size {
-                return None;
-            }
-            // SAFETY: the system ends the path with a zero byte inside this fixed-size field.
-            let path = unsafe { CStr::from_ptr((&raw const info.pvi_cdir.vip_path).cast()) };
-            let path = Path::new(std::ffi::OsStr::from_bytes(path.to_bytes()));
-            (path.is_absolute() && path != Path::new("/")).then(|| path.to_owned())
-        })
-        .collect();
-    Some(found)
+
+    /// `struct vnode_fdinfowithpath` from <sys/proc_info.h>.
+    #[repr(C)]
+    struct FilePath {
+        file: [u64; 3], // struct proc_fileinfo
+        info: libc::vnode_info_path,
+    }
+
+    pub fn to_path(bytes: &[u8]) -> PathBuf {
+        PathBuf::from(OsStr::from_bytes(bytes))
+    }
+
+    /// A path that ends at the first zero byte of a fixed-size field.
+    pub fn path<T>(field: &T) -> Option<PathBuf> {
+        // SAFETY: the field is plain bytes, read only as far as its own size.
+        let bytes = unsafe { std::slice::from_raw_parts(std::ptr::from_ref(field).cast::<u8>(), size_of::<T>()) };
+        let end = bytes.iter().position(|b| *b == 0)?;
+        bytes.get(..end).filter(|b| b.first() == Some(&b'/')).map(to_path)
+    }
+
+    pub fn ask<T>(pid: i32, what: i32) -> Option<T> {
+        let mut info = std::mem::MaybeUninit::<T>::zeroed();
+        let size = i32::try_from(size_of::<T>()).ok()?;
+        // SAFETY: `info` has room for `size` bytes, and is used only when all of them were written.
+        let got = unsafe { libc::proc_pidinfo(pid, what, 0, info.as_mut_ptr().cast(), size) };
+        (got == size).then(|| unsafe { info.assume_init() })
+    }
+
+    pub fn open_files(pid: i32) -> Vec<PathBuf> {
+        // SAFETY: a null buffer asks only for the size.
+        let bytes = unsafe { libc::proc_pidinfo(pid, OPEN_FILES, 0, std::ptr::null_mut(), 0) };
+        let Some(count) = usize::try_from(bytes).ok().filter(|b| *b > 0).map(|b| b / size_of::<OpenFile>() + 32) else { return vec![] };
+        let mut files = vec![OpenFile { number: 0, kind: 0 }; count];
+        let room = i32::try_from(count * size_of::<OpenFile>()).unwrap_or(0);
+        // SAFETY: `files` has room for `room` bytes.
+        let bytes = unsafe { libc::proc_pidinfo(pid, OPEN_FILES, 0, files.as_mut_ptr().cast(), room) };
+        files.truncate(usize::try_from(bytes).unwrap_or(0) / size_of::<OpenFile>());
+        let size = i32::try_from(size_of::<FilePath>()).unwrap_or(0);
+        files
+            .into_iter()
+            .filter(|f| f.kind == IS_FILE)
+            .filter_map(|f| {
+                let mut info = std::mem::MaybeUninit::<FilePath>::zeroed();
+                // SAFETY: `info` has room for `size` bytes, and is used only when all were written.
+                let got = unsafe { libc::proc_pidfdinfo(pid, f.number, OPEN_FILE_PATH, info.as_mut_ptr().cast(), size) };
+                (got == size).then(|| unsafe { info.assume_init() }).and_then(|i| path(&i.info.vip_path))
+            })
+            .collect()
+    }
 }
 
 #[cfg(target_os = "linux")]
-fn in_use() -> Option<Vec<PathBuf>> {
-    let all = std::fs::read_dir("/proc").ok()?;
-    let found = all
-        .flatten()
-        .filter(|e| e.file_name().to_str().is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit())))
-        .filter_map(|e| std::fs::read_link(e.path().join("cwd")).ok())
-        .filter(|p| p != Path::new("/"))
-        .collect();
-    Some(found)
+fn list_processes(with_open_files: bool) -> Option<Vec<Process>> {
+    let link = |p: PathBuf| std::fs::read_link(p).ok().filter(|p| p.is_absolute());
+    let one = |id: u32, own: PathBuf| Process {
+        id,
+        name: std::fs::read_to_string(own.join("comm")).unwrap_or_default().trim_end().to_owned(),
+        program: link(own.join("exe")),
+        folder: link(own.join("cwd")),
+        open: if with_open_files {
+            std::fs::read_dir(own.join("fd")).map(|d| d.flatten().filter_map(|e| link(e.path())).collect()).unwrap_or_default()
+        } else {
+            vec![]
+        },
+    };
+    let all = std::fs::read_dir("/proc").ok()?.flatten();
+    Some(all.filter_map(|e| Some(one(e.file_name().to_str()?.parse().ok()?, e.path()))).filter(|p| p.folder.is_some() || p.program.is_some()).collect())
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn in_use() -> Option<Vec<PathBuf>> {
-    None
+#[cfg(windows)]
+fn list_processes(_with_open_files: bool) -> Option<Vec<Process>> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let mut system = System::new().ok()?;
+    let what = ProcessRefreshKind::nothing().with_cwd(UpdateKind::Always).with_exe(UpdateKind::Always);
+    system.refresh_processes_specifics(ProcessesToUpdate::All, true, what);
+    let one = |(id, p): (&sysinfo::Pid, &sysinfo::Process)| Process {
+        id: id.as_u32(),
+        name: p.name().to_string_lossy().into_owned(),
+        program: p.exe().map(Path::to_owned),
+        folder: p.cwd().filter(|f| f.is_absolute()).map(Path::to_owned),
+        open: vec![],
+    };
+    Some(system.processes().iter().map(one).collect())
+}
+
+#[cfg(windows)]
+mod win {
+    use super::FileId;
+    use std::{
+        mem::{MaybeUninit, size_of},
+        os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle},
+        path::Path,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_INFO_BY_HANDLE_CLASS, FILE_READ_ATTRIBUTES, FILE_STANDARD_INFO,
+        FileIdInfo, FileStandardInfo, GetDiskFreeSpaceExW, GetFileInformationByHandleEx,
+    };
+
+    /// Open only to ask about, which works even while another program is using it.
+    pub struct File(std::fs::File);
+
+    impl File {
+        pub fn open(path: &Path) -> Option<Self> {
+            let mut how = std::fs::OpenOptions::new();
+            how.access_mode(FILE_READ_ATTRIBUTES).custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+            how.open(path).ok().map(Self)
+        }
+
+        fn ask<T>(&self, what: FILE_INFO_BY_HANDLE_CLASS) -> Option<T> {
+            let mut info = MaybeUninit::<T>::zeroed();
+            // SAFETY: the handle is open, and `info` has room for the size passed.
+            let worked = unsafe { GetFileInformationByHandleEx(self.0.as_raw_handle(), what, info.as_mut_ptr().cast(), size_of::<T>() as u32) };
+            // SAFETY: these are plain numbers, and Windows filled them in.
+            (worked != 0).then(|| unsafe { info.assume_init() })
+        }
+
+        pub fn id(&self) -> Option<FileId> {
+            let info: FILE_ID_INFO = self.ask(FileIdInfo)?;
+            Some(FileId { device: info.VolumeSerialNumber, number: u128::from_le_bytes(info.FileId.Identifier) })
+        }
+    }
+
+    /// The space a file really takes, and which file it is when it has more than one name.
+    pub fn size_and_links(path: &Path) -> Option<(u64, Option<(FileId, u64)>)> {
+        let file = File::open(path)?;
+        let info: FILE_STANDARD_INFO = file.ask(FileStandardInfo)?;
+        let links = if info.NumberOfLinks > 1 { file.id().map(|id| (id, u64::from(info.NumberOfLinks))) } else { None };
+        Some((u64::try_from(info.AllocationSize).ok()?, links))
+    }
+
+    pub fn free_space(path: &Path) -> Option<(u64, u64)> {
+        let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let (mut free, mut total) = (0u64, 0u64);
+        // SAFETY: `name` ends in a zero, and both numbers are valid places to write to.
+        let worked = unsafe { GetDiskFreeSpaceExW(name.as_ptr(), &mut free, &mut total, std::ptr::null_mut()) };
+        (worked != 0).then_some((free, total))
+    }
 }
 
 /// Run a tool and collect what it prints. `None` if it is missing, or takes longer than `limit`.
@@ -380,19 +530,53 @@ mod tests {
     use super::*;
 
     #[test]
-    fn this_program_counts_as_using_its_folder() {
-        if cfg!(windows) {
-            return;
-        }
+    fn this_program_is_seen_with_what_it_uses() {
         let here = std::env::current_dir().unwrap().canonicalize().unwrap();
         assert!(folders_in_use().unwrap().iter().any(|p| p.canonicalize().is_ok_and(|p| p == here)));
+        let path = std::env::temp_dir().canonicalize().unwrap().join(format!("bb-open-{}", std::process::id()));
+        let _open = std::fs::File::create(&path).unwrap();
+        let all = processes(true).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let own = all.iter().find(|p| p.id == std::process::id()).unwrap();
+        assert_eq!(own.program.as_ref().unwrap().canonicalize().unwrap(), std::env::current_exe().unwrap().canonicalize().unwrap());
+        assert!(!own.name.is_empty());
+        if cfg!(unix) {
+            assert!(own.open.contains(&path), "{:?}", own.open);
+        }
+    }
+
+    #[test]
+    fn a_folder_keeps_its_identity_when_renamed() {
+        let dir = std::env::temp_dir().join(format!("bb-id-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        std::fs::create_dir_all(dir.join("other")).unwrap();
+        let before = identity(&dir.join("a")).unwrap();
+        std::fs::rename(dir.join("a"), dir.join("b")).unwrap();
+        std::fs::create_dir(dir.join("a")).unwrap();
+        let (moved, fresh) = (identity(&dir.join("b")), identity(&dir.join("a")));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(moved, Some(before));
+        assert_ne!(fresh, Some(before));
+        assert_eq!(identity(&dir), None);
+    }
+
+    #[test]
+    fn a_second_name_is_noticed() {
+        let dir = std::env::temp_dir().join(format!("bb-names-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a"), vec![1u8; 100_000]).unwrap();
+        std::fs::hard_link(dir.join("a"), dir.join("b")).unwrap();
+        let found = list(&dir).unwrap().entries;
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().all(|e| e.used >= 100_000 && e.links.is_some_and(|(_, n)| n == 2)), "{found:?}");
+        assert_eq!(found[0].links, found[1].links);
     }
 
     #[test]
     fn free_space_makes_sense() {
-        if let Some((free, total)) = free_space(&std::env::temp_dir()) {
-            assert!(free <= total && total > 0);
-        }
+        let (free, total) = free_space(&std::env::temp_dir()).unwrap();
+        assert!(free <= total && total > 0);
         assert_eq!(free_space(Path::new("/no/such/place")), None);
     }
 
