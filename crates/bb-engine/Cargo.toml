@@ -1,0 +1,21 @@
+[package]
+name = "bb-engine"
+description = "Removes, holds and restores. The only crate that changes files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bb-platform.workspace = true
+bb-rules.workspace = true
+bb-scan.workspace = true
+bb-store.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

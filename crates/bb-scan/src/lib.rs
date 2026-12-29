@@ -18,7 +18,8 @@ use std::{
 };
 
 pub use docker::DockerItem;
-pub use worktree::{Reason, Worktree};
+pub use git::{from_git, run as git};
+pub use worktree::{HOLDING_FOLDER, Reason, Worktree};
 
 /// Space on the disk, in bytes.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
@@ -152,7 +153,7 @@ impl<'a> Scanner<'a> {
         items.dedup_by(|a, b| a.path == b.path);
 
         let paths: HashSet<PathBuf> = items.iter().map(|i| i.path.clone()).collect();
-        report.worktrees = worktree::inspect(&walked.repos, &paths);
+        report.worktrees = worktree::inspect(&walked.repos, &paths, None);
 
         let mut targets: Vec<&Path> = items.iter().map(|i| i.path.as_path()).collect();
         targets.extend(report.worktrees.iter().filter(|w| !w.missing).map(|w| w.path.as_path()));
@@ -252,6 +253,70 @@ impl<'a> Scanner<'a> {
             items.push(self.item(rule, c.path, c.evidence, c.repo.as_deref()));
         }
         items
+    }
+
+    /// Look at one match again, right before something happens to it. An error says, in words that
+    /// follow "it", why it is no longer the same.
+    pub fn check_item(&self, item: &Item) -> Result<Item, String> {
+        if real_path(&item.path).as_ref() != Some(&item.path) || !is_real_folder(&item.path) {
+            return Err("is no longer there".into());
+        }
+        let rule = self.rules.rules().iter().find(|r| r.id == item.rule).ok_or("has no rule any more")?;
+        let verdict = self.explain(&item.path).into_iter().find(|v| v.rule == item.rule).ok_or("no longer matches its rule")?;
+        if !verdict.matches {
+            return Err(format!("no longer matches its rule. {}", verdict.failed.join(". ")));
+        }
+        let repo = item.path.ancestors().skip(1).find(|a| a.join(".git").exists()).filter(|_| !rule.folder.is_empty());
+        let mut fresh = self.item(rule, item.path.clone(), verdict.passed, repo);
+        let measured = self.measure_one(&item.path)?;
+        fresh.size = measured.size;
+        if measured.has_repo && fresh.group != Group::Report && !rule.repos_inside && !rule.folder.is_empty() {
+            fresh.group = Group::Look;
+        }
+        if fresh.group > item.group {
+            return Err("now needs someone to look at it".into());
+        }
+        Ok(fresh)
+    }
+
+    /// The same for one worktree, with every check done again.
+    pub fn check_worktree(&self, tree: &Worktree) -> Result<Worktree, String> {
+        if real_path(&tree.path).as_ref() != Some(&tree.path) {
+            return Err("is no longer there".into());
+        }
+        let walked = walk::walk(self.rules, &self.home, std::slice::from_ref(&tree.path), &Progress::default());
+        let inside: HashSet<PathBuf> = self.check_git(walked.candidates, &mut vec![]).into_iter().map(|i| i.path).collect();
+        let mut fresh = worktree::inspect(&walked.repos, &inside, Some(&tree.path)).pop().ok_or("is no longer a worktree")?;
+        if !fresh.finished {
+            return Err(fresh.reasons.iter().map(|r| r.text()).collect::<Vec<_>>().join(", and "));
+        }
+        fresh.size = self.measure_one(&tree.path)?.size;
+        Ok(fresh)
+    }
+
+    pub fn group_of(&self, rule: &str) -> Option<Group> {
+        self.rules.rules().iter().find(|r| r.id == rule).map(|r| r.group)
+    }
+
+    /// Whether only the tool that made something may remove it.
+    pub fn is_tool_only(&self, rule: &str) -> bool {
+        self.rules.rules().iter().any(|r| r.id == rule && r.tool_only)
+    }
+
+    /// Whether a rule finds folders inside projects, and not one shared place.
+    pub fn is_in_project(&self, rule: &str) -> bool {
+        self.rules.rules().iter().any(|r| r.id == rule && !r.folder.is_empty())
+    }
+
+    fn measure_one(&self, path: &Path) -> Result<measure::Measured, String> {
+        let measured = measure::all(&[path], &Progress::default()).pop().ok_or("could not be measured")?;
+        if measured.has_other_disk {
+            return Err("has another disk connected inside it".into());
+        }
+        if measured.size.unreadable > 0 {
+            return Err("has something inside that could not be opened".into());
+        }
+        Ok(measured)
     }
 
     fn item(&self, rule: &Rule, path: PathBuf, evidence: Vec<String>, repo: Option<&Path>) -> Item {

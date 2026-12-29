@@ -94,11 +94,11 @@ These are enforced in the engine, below the window and the command line, and eac
    - its commits are on a remote, merged, or still on a local branch. A detached HEAD does not count, because its commits can be lost
    - every ignored file is explained by a cleaning rule. An unexplained one, such as `.env`, means it still holds work
    - no agent, editor or terminal is using it
-10. **Never as administrator or root.** If something needs that, Byebytes says so and leaves it.
+10. **Never as root.** If something needs that, Byebytes says so and leaves it. On Windows, where many developers work as administrator, it runs but never asks for more rights.
 11. **When unsure, report.** A failed check never falls through to removal.
 
 ### The 7-day hold
-Held items move to a holding folder on the same disk, which is instant. Worktrees use `git worktree move`, so Git still knows them and restoring works.
+Held items move to a holding folder on the same disk, which is instant. Git is told where each worktree went and asked to lock it, so it still knows them and restoring works.
 
 Holding does not free space until it ends, so the app says "frees 12 GB on 5 January" and never counts it as free today. "Remove now" is always available. Items a tool manages itself, such as Ollama models, cannot be held; the app says that before you confirm.
 
@@ -244,6 +244,8 @@ Scanner, rule engine, honest sizes, and `byebytes scan`. The code that deletes d
 Plan, Keep, last-moment checks, journal, 7-day hold, restore, and `byebytes clean`.
 
 **Done when:** all of section 4 is tested, including being killed at every step of a removal, and real worktrees are sorted correctly before any are removed.
+
+**So far:** the engine and the commands `clean`, `held`, `restore`, `drop`, `keep` and `history` work, and are killed at every step in tests. Simulators and Android emulators are shown but not removed, because Xcode and Android Studio keep their own lists of them. The Docker build cache is not removed yet either.
 
 ### Phase 3: Agent, watching and history
 Background agent, start at login, daily, weekly and monthly runs, hourly checks, system signals, quick-cleanup notifications, "What ate my disk?", "Make room", space goal, tray, SQLite.

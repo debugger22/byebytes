@@ -16,6 +16,8 @@ use std::{
 pub struct Measured {
     pub size: Size,
     pub has_repo: bool,
+    /// Another disk is connected somewhere inside.
+    pub has_other_disk: bool,
 }
 
 struct Linked {
@@ -33,6 +35,7 @@ struct Total {
     changed: AtomicU64,
     unreadable: AtomicU64,
     has_repo: AtomicBool,
+    has_other_disk: AtomicBool,
     linked: Mutex<HashMap<FileId, Linked>>,
 }
 
@@ -59,6 +62,7 @@ fn visit<'s>(scope: &Scope<'s>, folder: PathBuf, device: u64, total: &'s Total, 
     };
     // Another disk is connected here.
     if listing.device != device {
+        total.has_other_disk.store(true, Relaxed);
         return;
     }
     let (mut files, mut used, mut frees, mut changed) = (0, 0, 0, 0);
@@ -111,5 +115,6 @@ fn finish(total: Total) -> Measured {
     Measured {
         size: Size { files: total.files.into_inner(), used, frees, changed, unreadable: total.unreadable.into_inner() },
         has_repo: total.has_repo.into_inner(),
+        has_other_disk: total.has_other_disk.into_inner(),
     }
 }

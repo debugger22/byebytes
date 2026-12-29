@@ -1,4 +1,6 @@
-//! `byebytes`: shows what could be cleaned. This version cannot remove anything.
+//! `byebytes`: shows what could be cleaned, and cleans what you choose.
+
+mod clean;
 
 use bb_rules::{Group, RuleSet};
 use bb_scan::{Item, Progress, Report, Scanner, Worktree};
@@ -14,7 +16,7 @@ use std::{
 };
 
 #[derive(Parser)]
-#[command(version, about = "Get your disk space back.\n\nThis early version only looks. It cannot remove anything.")]
+#[command(version, about = "Get your disk space back.\n\nNothing is removed until you say yes. `byebytes scan` only looks.")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -33,6 +35,33 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Remove what your next build makes again. Shows the list and asks first
+    Clean(clean::Options),
+    /// List what is on hold, and can still be put back
+    Held,
+    /// Put something that is on hold back where it was
+    Restore {
+        /// The number that `byebytes held` shows
+        number: i64,
+    },
+    /// Delete something that is on hold now. It cannot come back after this
+    Drop {
+        /// The number that `byebytes held` shows
+        number: i64,
+        /// Do not ask first
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Never remove a folder, or anything one rule finds. Without a name, list what is kept
+    Keep {
+        /// A folder, or the short name of a rule
+        what: Option<String>,
+        /// Take it off the list
+        #[arg(long)]
+        stop: bool,
+    },
+    /// Show what was removed before
+    History,
     /// Explain what Byebytes thinks a folder is, and why
     Why { folder: PathBuf },
     /// List the rules
@@ -69,6 +98,12 @@ fn run(command: Command) -> Result<String, String> {
             }
             Ok(describe(&report, &home, all, Paint::for_terminal()))
         }
+        Command::Clean(options) => clean::clean(&scanner, &home, &var, options),
+        Command::Held => clean::held(&home, &var),
+        Command::Restore { number } => clean::restore(&home, &var, number),
+        Command::Drop { number, yes } => clean::drop_held(&home, &var, number, yes),
+        Command::Keep { what, stop } => clean::keep(&rules, &home, &var, what.as_deref(), stop),
+        Command::History => clean::history(&home, &var),
         Command::Why { folder } => why(&scanner, &folder),
         Command::Rules => {
             let mut out = String::new();

@@ -18,6 +18,7 @@ restore = "cargo build"            # shown to people, never run
 - **All evidence that can be checked must pass.** The only exception is `git_ignored` outside a Git repo, where the other evidence has to be enough.
 - **`pinned_by`** lists lockfiles. Without one, versions could change, so the item moves to "look".
 - **`look_if`** lists things inside that someone may want to keep, such as a release build. Finding one also moves the item to "look".
+- **`tool_only`** is for things whose own tool keeps a list of them, such as simulators. Byebytes shows them and never moves them itself.
 - **`report`** means the size is shown and nothing is ever removed.
 
 ## Tests

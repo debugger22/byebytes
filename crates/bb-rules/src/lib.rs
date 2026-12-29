@@ -71,6 +71,9 @@ pub struct Rule {
     /// Git repos inside are normal here. For any other rule, finding one means someone has to look.
     #[serde(default)]
     pub repos_inside: bool,
+    /// The tool that made these keeps its own list of them, so only that tool may remove one.
+    #[serde(default)]
+    pub tool_only: bool,
     /// How to get it back, in words or as a command to show. Never run.
     pub restore: String,
 }
@@ -209,6 +212,8 @@ pub fn off_limits_name(name: &str) -> bool {
         "Time Machine Backups",
         ".Trash",
         ".Trashes",
+        // Where Byebytes itself puts things that are on hold.
+        ".byebytes-held",
     ];
     NAMES.iter().any(|n| n.eq_ignore_ascii_case(name))
 }

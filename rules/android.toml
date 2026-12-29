@@ -69,6 +69,7 @@ name = "Android emulators"
 group = "look"
 at.any = ["${ANDROID_AVD_HOME:-~/.android/avd}"]
 each = true
+tool_only = true
 contains = ["config.ini"]
 restore = "Android Studio can make a new one, but the apps and data inside are lost"
 

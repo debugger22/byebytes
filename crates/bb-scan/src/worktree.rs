@@ -12,6 +12,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Where the engine keeps things that are on hold.
+pub const HOLDING_FOLDER: &str = ".byebytes-held";
+
 /// Why a worktree is not finished.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -101,8 +104,15 @@ pub fn folders(repo: &Path) -> Vec<PathBuf> {
     records(repo).into_iter().map(|(_, folder)| folder).collect()
 }
 
-pub fn inspect(repos: &BTreeSet<PathBuf>, items: &HashSet<PathBuf>) -> Vec<Worktree> {
-    let all: Vec<_> = repos.iter().flat_map(|repo| records(repo).into_iter().map(move |(own, folder)| (repo, own, folder))).collect();
+/// Look at every worktree of these repos, or at only one of them.
+pub fn inspect(repos: &BTreeSet<PathBuf>, items: &HashSet<PathBuf>, only: Option<&Path>) -> Vec<Worktree> {
+    let all: Vec<_> = repos
+        .iter()
+        .flat_map(|repo| records(repo).into_iter().map(move |(own, folder)| (repo, own, folder)))
+        // One that is on hold is not in its place, so it is not listed.
+        .filter(|(_, _, folder)| !folder.components().any(|c| c.as_os_str() == HOLDING_FOLDER))
+        .filter(|(_, _, folder)| only.is_none_or(|o| real_path(folder).is_some_and(|f| f == o)))
+        .collect();
     if all.is_empty() {
         return vec![];
     }

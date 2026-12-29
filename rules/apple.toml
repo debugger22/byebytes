@@ -35,6 +35,7 @@ name = "Simulators"
 group = "look"
 at.macos = ["~/Library/Developer/CoreSimulator/Devices"]
 each = true
+tool_only = true
 contains = ["device.plist"]
 restore = "Xcode can make a new simulator, but the apps and data inside are lost"
 

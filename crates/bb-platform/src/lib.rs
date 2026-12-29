@@ -272,6 +272,27 @@ pub fn free_space(path: &Path) -> Option<(u64, u64)> {
     win::free_space(path)
 }
 
+/// Whether this user owns it. Windows checks this itself when something is changed.
+pub fn belongs_to_us(meta: &Metadata) -> bool {
+    #[cfg(unix)]
+    // SAFETY: this call cannot fail and touches no memory.
+    return std::os::unix::fs::MetadataExt::uid(meta) == unsafe { libc::geteuid() };
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        true
+    }
+}
+
+/// Whether this runs as root. Always false on Windows, where many people work as administrator.
+pub fn is_root() -> bool {
+    #[cfg(unix)]
+    // SAFETY: this call cannot fail and touches no memory.
+    return unsafe { libc::geteuid() } == 0;
+    #[cfg(not(unix))]
+    false
+}
+
 /// A running program.
 #[derive(Clone, Debug, Default)]
 pub struct Process {
