@@ -198,6 +198,7 @@ dependencies = [
  "bb-scan",
  "bb-store",
  "clap",
+ "serde",
  "serde_json",
  "tempfile",
 ]

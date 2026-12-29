@@ -68,6 +68,10 @@ impl Setup {
 
     /// Run it, and stop it dead at one step if there is a name for it. Returns its exit code.
     fn run(&self, stop_at: &str, args: &[&str]) -> (i32, String) {
+        self.run_with(stop_at, args, None)
+    }
+
+    fn run_with(&self, stop_at: &str, args: &[&str], input: Option<&str>) -> (i32, String) {
         let home = self.base.join("home");
         let mut command = Command::new(env!("CARGO_BIN_EXE_byebytes"));
         command.args(args).env_clear().current_dir(&self.base);
@@ -78,6 +82,14 @@ impl Setup {
             }
         }
         command.env("HOME", &home).env("USERPROFILE", &home).env("BYEBYTES_ONLY_INSIDE", &self.base).env("BYEBYTES_STOP_AT", stop_at);
+        if let Some(text) = input {
+            use std::io::Write;
+            let mut child =
+                command.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+            child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+            let out = child.wait_with_output().unwrap();
+            return (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr));
+        }
         let out = command.output().unwrap();
         let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
         (out.status.code().unwrap_or(-1), text)
@@ -335,4 +347,32 @@ fn growth_shows_up() {
     s.ok(&["work", "scan"]);
     let text = s.ok(&["grew"]);
     assert!(text.contains("target") && text.contains("+5."), "{text}");
+}
+
+/// What the window does: look, then clean exactly what is ticked.
+#[test]
+fn the_window_gets_what_it_ticked() {
+    let s = Setup::new();
+    let text = s.ok(&["work", "look"]);
+    assert!(text.lines().next().unwrap().contains("progress"));
+    let mut report = serde_json::from_str::<serde_json::Value>(text.lines().last().unwrap()).unwrap()["report"].take();
+    assert_eq!((report["items"].as_array().unwrap().len(), report["worktrees"].as_array().unwrap().len()), (1, 1), "{report}");
+    assert!(s.store().last_scan().unwrap().is_some());
+
+    let nothing = s.run_with("", &["work", "chosen"], Some("{\"items\":[],\"worktrees\":[]}"));
+    assert_eq!((nothing.0, nothing.1.as_str()), (0, ""));
+    assert_ne!(s.run_with("", &["work", "chosen"], Some("nonsense")).0, 0);
+    // Something that is not what the report says it is.
+    let mut wrong = report["items"][0].clone();
+    wrong["path"] = s.app().to_string_lossy().into();
+    let (code, text) = s.run_with("", &["work", "chosen"], Some(&serde_json::json!({ "items": [wrong], "worktrees": [] }).to_string()));
+    assert!(code == 0 && text.contains("left") && s.app().join("Cargo.toml").exists(), "{text}");
+
+    let ticked = serde_json::json!({ "items": report["items"].take(), "worktrees": report["worktrees"].take() }).to_string();
+    let (code, text) = s.run_with("", &["work", "chosen"], Some(&ticked));
+    assert_eq!(code, 0, "{text}");
+    let lines: Vec<serde_json::Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert!(lines.len() == 2 && lines[0]["removed"]["frees"].as_u64().unwrap() > 0 && lines[1]["held"].is_object(), "{text}");
+    assert!(!s.app().join("target").exists() && !s.tree().exists());
+    s.check_project();
 }

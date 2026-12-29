@@ -5,7 +5,7 @@
 
 use crate::{Size, git, lossy, real_path};
 use rayon::prelude::*;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, HashSet},
     fs,
@@ -16,7 +16,7 @@ use std::{
 pub const HOLDING_FOLDER: &str = ".byebytes-held";
 
 /// Why a worktree is not finished.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Reason {
     Changes,
@@ -51,7 +51,7 @@ impl Reason {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Worktree {
     #[serde(serialize_with = "lossy")]
     pub path: PathBuf,

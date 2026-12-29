@@ -1,15 +1,15 @@
 //! What Docker says it could give back. Only asks when Docker is already running.
 
 use bb_rules::Group;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     process::Command,
     time::{Duration, Instant},
 };
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct DockerItem {
-    pub name: &'static str,
+    pub name: String,
     pub group: Group,
     pub used: u64,
     /// What Docker says is not in use.
@@ -50,7 +50,7 @@ fn parse(line: &str) -> Option<DockerItem> {
         _ => return None,
     };
     let frees = if group == Group::Report { 0 } else { bytes(text("Reclaimable")?.split(' ').next()?)? };
-    Some(DockerItem { name, group, used: bytes(text("Size")?)?, frees })
+    Some(DockerItem { name: name.into(), group, used: bytes(text("Size")?)?, frees })
 }
 
 /// Docker writes sizes as `1.234GB`, in thousands.
@@ -76,7 +76,7 @@ mod tests {
     #[test]
     fn reads_what_docker_prints() {
         let cache = parse(r#"{"Active":"0","Reclaimable":"2.5GB","Size":"4GB","TotalCount":"31","Type":"Build Cache"}"#).unwrap();
-        assert_eq!(cache, DockerItem { name: "Docker build cache", group: Group::Rebuild, used: 4_000_000_000, frees: 2_500_000_000 });
+        assert_eq!(cache, DockerItem { name: "Docker build cache".into(), group: Group::Rebuild, used: 4_000_000_000, frees: 2_500_000_000 });
         let images = parse(r#"{"Active":"1","Reclaimable":"512.5MB (40%)","Size":"1.2GB","TotalCount":"3","Type":"Images"}"#).unwrap();
         assert_eq!((images.frees, images.group), (512_500_000, Group::Look));
         assert_eq!(parse(r#"{"Reclaimable":"9GB","Size":"9GB","Type":"Local Volumes"}"#).unwrap().frees, 0);

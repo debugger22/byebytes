@@ -552,7 +552,13 @@ fn is_kept(keeps: &[Keep], target: &Target) -> bool {
     keeps_match(keeps, target.path(), target.rule(), target.repo())
 }
 
+/// An empty file with this name keeps the folder it is in, for everyone who has the project.
+pub const KEEP_FILE: &str = ".byebyteskeep";
+
 fn keeps_match(keeps: &[Keep], path: &Path, rule: &str, repo: Option<&Path>) -> bool {
+    if path.ancestors().chain(repo.into_iter().flat_map(Path::ancestors)).any(|a| a.join(KEEP_FILE).symlink_metadata().is_ok()) {
+        return true;
+    }
     keeps.iter().any(|keep| match keep {
         Keep::Rule(kept) => kept == rule,
         // Keeping a project keeps its worktrees too, wherever they are.

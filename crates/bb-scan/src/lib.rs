@@ -8,7 +8,7 @@ mod walk;
 mod worktree;
 
 use bb_rules::{Group, Rule, RuleSet, Setting};
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
@@ -22,7 +22,7 @@ pub use git::{from_git, run as git};
 pub use worktree::{HOLDING_FOLDER, Reason, Worktree};
 
 /// Space on the disk, in bytes.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Size {
     pub files: u64,
     /// What it takes up.
@@ -35,7 +35,7 @@ pub struct Size {
     pub unreadable: u64,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Item {
     pub rule: String,
     pub name: String,
@@ -51,7 +51,7 @@ pub struct Item {
 }
 
 /// Something that looked like a match but was left out.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct LeftAlone {
     #[serde(serialize_with = "lossy")]
     pub path: PathBuf,
@@ -59,7 +59,7 @@ pub struct LeftAlone {
     pub reason: String,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Report {
     pub items: Vec<Item>,
     pub worktrees: Vec<Worktree>,
@@ -69,7 +69,7 @@ pub struct Report {
     pub left_alone: Vec<LeftAlone>,
     pub folders_looked_at: u64,
     pub folders_unreadable: u64,
-    #[serde(serialize_with = "seconds")]
+    #[serde(serialize_with = "seconds", deserialize_with = "from_seconds")]
     pub took: Duration,
 }
 
@@ -96,6 +96,10 @@ pub(crate) fn lossy<S: Serializer>(path: &Path, s: S) -> Result<S::Ok, S::Error>
 
 fn seconds<S: Serializer>(d: &Duration, s: S) -> Result<S::Ok, S::Error> {
     s.serialize_f64(d.as_secs_f64())
+}
+
+fn from_seconds<'de, D: Deserializer<'de>>(d: D) -> Result<Duration, D::Error> {
+    Duration::try_from_secs_f64(f64::deserialize(d)?).map_err(serde::de::Error::custom)
 }
 
 /// A folder that passed every check except Git's.

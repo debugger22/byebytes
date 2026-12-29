@@ -218,6 +218,10 @@ fn keep_always_wins() {
         assert_eq!(plan.entries.len(), 1);
         engine.store().stop_keeping(&keep).unwrap();
     }
+    // A file in the project keeps it too, so a whole team can share the choice.
+    write(&app.join(bb_engine::KEEP_FILE), "");
+    assert_eq!(s.plan(&engine, &s.choice()).kept, [app.join("target")]);
+    fs::remove_file(app.join(bb_engine::KEEP_FILE)).unwrap();
     // Kept after the plan was made.
     let plan = s.plan(&engine, &s.choice());
     assert_eq!(plan.entries.len(), 2);

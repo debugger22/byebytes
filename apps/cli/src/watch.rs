@@ -14,7 +14,9 @@ use clap::{Args, Subcommand, ValueEnum};
 use std::{
     collections::{BTreeMap, HashMap},
     fmt::Write as _,
+    io::Write as _,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
     time::Duration,
 };
 
@@ -175,6 +177,10 @@ pub enum Work {
     EndHolds,
     /// Clean exactly what one notification offered
     Offer { alert: i64 },
+    /// Scan for the window: says how far it is, then prints the whole report
+    Look,
+    /// Clean exactly what is ticked in the window. Reads the list from standard input
+    Chosen,
 }
 
 /// Wait a little when a person is cleaning at the same moment.
@@ -191,7 +197,7 @@ fn open_soon(home: &Path, var: Var<'_>) -> Result<Engine, String> {
 /// Prints one line of JSON for the agent.
 pub fn work(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, work: &Work) -> Result<String, String> {
     // Nobody waits for this, except after a click.
-    if !matches!(work, Work::Offer { .. }) {
+    if !matches!(work, Work::Offer { .. } | Work::Look | Work::Chosen) {
         bb_platform::go_background();
     }
     let text = |e: bb_engine::bb_store::Error| e.to_string();
@@ -208,6 +214,16 @@ pub fn work(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, work: &Work) -> Re
             let mut engine = open_soon(home, var)?;
             let sure = remember(&mut engine, scanner, home, &report)?;
             return Ok(format!("{{\"sure\":{sure}}}\n"));
+        }
+        Work::Look => {
+            let report = scan_aloud(scanner, home, &settings);
+            let mut engine = open_soon(home, var)?;
+            remember(&mut engine, scanner, home, &report)?;
+            return serde_json::to_string(&Line::Report(Box::new(report))).map(|t| t + "\n").map_err(|e| e.to_string());
+        }
+        Work::Chosen => {
+            drop(store);
+            return chosen(scanner, home, var);
         }
         Work::EndHolds => {
             let engine = open_soon(home, var)?;
@@ -247,10 +263,88 @@ pub fn work(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, work: &Work) -> Re
     Ok(format!("{{\"freed\":{freed},\"left\":{left}}}\n"))
 }
 
-fn scan(scanner: &Scanner<'_>, home: &Path, settings: &Settings) -> Report {
+/// One line of what the window reads.
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Line {
+    Progress {
+        folders: u64,
+        files: u64,
+    },
+    Report(Box<Report>),
+    Removed {
+        path: PathBuf,
+        frees: u64,
+    },
+    Held {
+        path: PathBuf,
+        frees: u64,
+    },
+    /// It stayed where it was.
+    Left {
+        path: PathBuf,
+        reason: String,
+    },
+}
+
+/// What is ticked in the window, exactly as the report described it.
+#[derive(Default, serde::Deserialize, serde::Serialize)]
+pub struct Ticked {
+    pub items: Vec<bb_scan::Item>,
+    pub worktrees: Vec<bb_scan::Worktree>,
+}
+
+fn say(line: &Line) {
+    if let Ok(text) = serde_json::to_string(line) {
+        // The window may be gone by now. The work goes on.
+        let _ = writeln!(std::io::stdout(), "{text}");
+    }
+}
+
+/// There is no new scan, because every item is checked again by itself right before it goes.
+fn chosen(scanner: &Scanner<'_>, home: &Path, var: Var<'_>) -> Result<String, String> {
+    let ticked: Ticked = serde_json::from_reader(std::io::stdin().lock()).map_err(|e| e.to_string())?;
+    let report = Report { items: ticked.items, worktrees: ticked.worktrees, ..Report::default() };
+    let mut engine = open_soon(home, var)?;
+    let choice = Choice { downloads: true, look: true, worktrees: true, ..Choice::default() };
+    let plan = engine.plan(&report, &choice, scanner).map_err(|e| e.to_string())?;
+    for path in plan.kept.iter().chain(&plan.tool_only) {
+        say(&Line::Left { path: path.clone(), reason: "is kept, or only its own tool can remove it".into() });
+    }
+    let run = engine.run(&plan, scanner, |entry, outcome| {
+        let path = entry.target.path().to_owned();
+        say(&match outcome {
+            Outcome::Removed { frees } => Line::Removed { path, frees: *frees },
+            Outcome::Held { frees, .. } => Line::Held { path, frees: *frees },
+            Outcome::Skipped { reason } | Outcome::Unfinished { reason } => Line::Left { path, reason: reason.clone() },
+        });
+    });
+    run.map(|()| String::new()).map_err(|e| e.to_string())
+}
+
+fn folders(home: &Path, settings: &Settings) -> Vec<PathBuf> {
     let chosen: Vec<PathBuf> = settings.folders.iter().filter_map(|f| real_path(f)).filter(|f| f.is_dir()).collect();
-    let roots = if chosen.is_empty() { vec![home.to_owned()] } else { chosen };
-    with_progress(|p: &Progress| scanner.scan(&roots, p))
+    if chosen.is_empty() { vec![home.to_owned()] } else { chosen }
+}
+
+fn scan_aloud(scanner: &Scanner<'_>, home: &Path, settings: &Settings) -> Report {
+    let progress = Progress::default();
+    let done = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            while !done.load(Relaxed) {
+                say(&Line::Progress { folders: progress.folders.load(Relaxed), files: progress.files.load(Relaxed) });
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        let report = scanner.scan(&folders(home, settings), &progress);
+        done.store(true, Relaxed);
+        report
+    })
+}
+
+fn scan(scanner: &Scanner<'_>, home: &Path, settings: &Settings) -> Report {
+    with_progress(|p: &Progress| scanner.scan(&folders(home, settings), p))
 }
 
 /// Write down what a scan found. Returns how much one click could free.
