@@ -5,10 +5,11 @@
 #     rules/real/check.sh path/to/byebytes go cmake
 #
 # It downloads a lot, and removes the shared caches of these tools for real. It is meant for the
-# throwaway machines at GitHub, so it wants to be told that this is one: BYEBYTES_THROWAWAY=yes
+# throwaway machines at GitHub, and refuses to start anywhere else.
 set -uo pipefail
 
 [ "${BYEBYTES_THROWAWAY:-}" = yes ] || { echo "This removes real caches. Read the top of this file first." >&2; exit 2; }
+[ "${GITHUB_ACTIONS:-}" = true ] || { echo "This runs only on GitHub's machines, never on someone's own computer." >&2; exit 2; }
 [ $# -ge 2 ] || { echo "Which tools?" >&2; exit 2; }
 program=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 shift

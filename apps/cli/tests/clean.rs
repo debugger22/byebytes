@@ -502,3 +502,26 @@ fn a_project_sleeps_and_wakes() {
     write(&installed, "{}");
     assert!(s.ok(&["sleep"]).contains("No project is asleep"));
 }
+
+/// Running a build you are working on, by hand, cannot remove anything of yours.
+#[test]
+fn a_development_build_stays_in_the_temporary_folder() {
+    let s = Setup::new();
+    let (home, elsewhere) = (s.base.join("home"), s.base.join("elsewhere"));
+    fs::create_dir_all(&elsewhere).unwrap();
+    let clean = |temp: &Path| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_byebytes"));
+        command.arg("clean").arg(home.join("code")).arg("--yes").current_dir(&s.base).env_remove("BYEBYTES_ONLY_INSIDE").env_remove("BYEBYTES_DATA");
+        for name in ["TMPDIR", "TEMP", "TMP"] {
+            command.env(name, temp);
+        }
+        let out = command.env("HOME", &home).env("USERPROFILE", &home).env("LOCALAPPDATA", home.join("local")).env("XDG_DATA_HOME", home.join("data")).output();
+        String::from_utf8_lossy(&out.unwrap().stdout).into_owned()
+    };
+    let text = clean(&elsewhere);
+    assert!(text.contains("Left ") && text.contains("Freed 0 B"), "{text}");
+    assert!(s.app().join("target/debug/app").exists());
+    // The same command, where the project is in the temporary folder.
+    clean(&s.base);
+    assert!(!s.app().join("target").exists());
+}

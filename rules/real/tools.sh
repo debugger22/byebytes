@@ -204,8 +204,8 @@ left_elixir() {
 
 tool_rebar() {
   project rebar _build
-  [ -x "$work/bin/rebar3" ] || get https://github.com/erlang/rebar3/releases/latest/download/rebar3 "$work/bin/rebar3"
-  chmod +x "$work/bin/rebar3"
+  # The newest one from its own site needs a newer Erlang than this machine has.
+  command -v rebar3 || { sudo apt-get update -q; sudo apt-get install -qy rebar3; }
   echo '{deps, []}.' > rebar.config
   mkdir -p src
   echo '{application, app, [{vsn, "1"}, {modules, []}, {applications, [kernel, stdlib]}]}.' > src/app.app.src
@@ -330,6 +330,8 @@ package() { [ -f package.json ] || echo '{ "name": "app", "version": "1.0.0", "p
 tool_npm() {
   project npm node_modules dist
   package
+  # GitHub's Windows machines keep it on another disk. This is where npm puts it for everyone else.
+  [ $system != windows ] || export npm_config_cache="$LOCALAPPDATA\\npm-cache"
   npm install vite
   echo '<script type="module" src="/main.js"></script>' > index.html
   echo 'console.log(1)' > main.js

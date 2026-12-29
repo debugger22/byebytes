@@ -4,6 +4,7 @@ use crate::{Paint, ago, bytes, many, short, with_progress};
 use bb_engine::{
     Choice, Engine, Outcome, Plan, Planned,
     bb_store::{Keep, Until, now},
+    talk::Needs,
 };
 use bb_rules::{Group, RuleSet};
 use bb_scan::{Reason, Scanner, real_path};
@@ -91,7 +92,11 @@ fn test(var: Var<'_>, name: &str) -> Option<PathBuf> {
 }
 
 pub fn open(home: &Path, var: Var<'_>) -> Result<Engine, String> {
-    Engine::open(&data(home, var), home, test(var, "BYEBYTES_ONLY_INSIDE")).map_err(|e| e.to_string())
+    // Someone who works on Byebytes must never lose something of their own to an unfinished build.
+    // Without a folder of its own, it can only remove things in the system's temporary folder.
+    let only_inside = test(var, "BYEBYTES_ONLY_INSIDE").or_else(|| cfg!(debug_assertions).then(std::env::temp_dir));
+    let only_inside = only_inside.map(|f| real_path(&f).unwrap_or(f));
+    Engine::open(&data(home, var), home, only_inside).map_err(|e| e.to_string())
 }
 
 /// Ask a person. Without one, the answer is no.
@@ -228,6 +233,14 @@ fn project(home: &Path, folder: &Path) -> Result<PathBuf, String> {
         return Err(format!("{} is not a project in a Git repo", short(&path, &home)));
     }
     Ok(path)
+}
+
+/// What it takes to wake a project, and whether someone allowed it before.
+pub fn needs(engine: &Engine, scanner: &Scanner<'_>, project: &Path) -> Result<Needs, String> {
+    let needs = engine.steps(project, scanner).map_err(|e| e.to_string())?;
+    let commands = needs.commands();
+    let agreed = engine.store().is_agreed(project, &commands).map_err(|e| e.to_string())?;
+    Ok(Needs { steps: needs.steps.into_iter().map(|s| (s.text, s.folder)).collect(), commands, agreed })
 }
 
 /// Download again what a project needs, with its own package manager.

@@ -1,8 +1,8 @@
 # Rules catalog
 
-What Byebytes will look for, and the trap to avoid in each place. This is the working list for Phases 1 and 5 of the [build plan](../PLAN.md).
+What Byebytes looks for, and the trap to avoid in each place. The [rules](../rules) are the exact version of this list, and `byebytes rules` prints them.
 
-It is written from knowledge of these tools, not yet tested against them. No rule is turned on until it passes against the real tool on each system.
+[`rules/real`](../rules/real) checks them against the real tools. What cannot be checked that way is only shown, never removed: Unity, Unreal, JetBrains programs, LM Studio and virtual machines. The [last part](#left-out) lists what has no rule yet, and why.
 
 **Groups**
 - **Rebuild:** your next build makes it again
@@ -134,3 +134,16 @@ It is written from knowledge of these tools, not yet tested against them. No rul
 | VS Code and forks | Cached data and old extension downloads | Download | Delete | Leave `workspaceStorage` and backups. They can hold chats and unsaved files |
 | Homebrew | `brew cleanup` | Download | Tool | None known |
 | Scoop and Chocolatey | Download caches | Download | Tool | None known |
+
+## Left out
+
+| What | Why |
+|---|---|
+| Nix store | Only `nix-collect-garbage` can know what is still used |
+| Docker and Podman | Docker is measured and shown. Removing its build cache through the engine is not built yet, and Podman is not looked at |
+| Simulators, runtimes and emulators | Shown. Xcode and Android Studio keep their own lists, so only they may remove one |
+| `__pycache__` | Too small and too many to be worth a line each. They go with the worktree or environment around them |
+| `.nx/cache` in old versions, `node_modules/.cache` | Inside `node_modules`, so they go with it |
+| Carthage, Volta, asdf, rustup components, Android build tools | No rule yet |
+| Ivy, Gradle and Maven packages you published yourself | They look like downloads but exist nowhere else. The Maven rule leaves the whole folder to you for this reason |
+| Vagrant, kind, Chocolatey | No rule yet |

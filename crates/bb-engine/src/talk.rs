@@ -26,6 +26,19 @@ pub enum Line {
         path: PathBuf,
         reason: String,
     },
+    /// What a package manager says while a project wakes.
+    Says(String),
+}
+
+/// What it takes to wake a project.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct Needs {
+    /// Each command, and where it runs.
+    pub steps: Vec<(String, PathBuf)>,
+    /// The same as one text. Sending it back means that a person allowed exactly this.
+    pub commands: String,
+    /// Someone allowed this before.
+    pub agreed: bool,
 }
 
 /// What is ticked in the window, exactly as the report described it. Every part is checked again

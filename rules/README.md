@@ -1,6 +1,6 @@
 # Rules
 
-Each file describes what one stack leaves behind and how to be sure of it. A rule is data: it can never run anything.
+Each file describes what one stack leaves behind and how to be sure of it. A rule is data, and removing something never runs anything.
 
 ```toml
 [[rule]]
@@ -20,6 +20,7 @@ restore = "cargo build"            # shown to people, never run
 - **`options_in`** lists files that hold the options a build was made with. Without one beside it, removing the folder would lose them, so the item moves to "look".
 - **`look_if`** lists things inside that someone may want to keep, such as a release build. Finding one also moves the item to "look".
 - **`made_by`** names programs that make it again. A "rebuild" item is offered in one click only if one of them is installed.
+- **`wake`** says how a person who wakes a sleeping project gets it back: the lockfile to look for, and the package manager to run. Only names on a short list in the code can be used, no shell reads them, and people see them first.
 - **`tool_only`** is for things whose own tool keeps a list of them, such as simulators. Byebytes shows them and never moves them itself.
 - **`report`** means the size is shown and nothing is ever removed.
 

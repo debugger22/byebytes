@@ -5,16 +5,18 @@ use crate::{
     control::{Follow, control},
     map::group_number,
     model::{Fate, Kind, Row},
-    parts::{Look, Tick, button, headline, mono, say, segments, swatch, tick_box},
+    parts::{Look, Tick, button, heading, headline, mono, say, segments, swatch, tick_box},
     shell::{Entry, Scope, Shell, on},
     theme::mix,
     words::{ago, count, exact, many, short, size},
 };
 use bb_engine::bb_store::{Keep, Until, now};
+use bb_rules::Group;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, IntoElement, KeyDownEvent, MouseButton, Role, SharedString, Toggled, Window, canvas, div, prelude::*, px,
     uniform_list,
 };
+use std::path::Path;
 
 const ROW: f32 = 38.;
 /// How many blocks a folder is drawn with, at most.
@@ -75,7 +77,10 @@ impl Shell {
             .overflow_y_scroll()
             .track_scroll(&cx.global::<Follow>().scroll)
             .pb(px(28.))
-            .children(self.row_in_view().and_then(|r| self.model.rows.get(r).map(|row| (r, row))).map(|(r, row)| self.folder(r, row, cx)));
+            .children(self.row_in_view().and_then(|r| self.model.rows.get(r).map(|row| (r, row))).map(|(r, row)| match &self.sleepy {
+                Some(project) => self.sleep_box(project, cx).into_any_element(),
+                None => self.folder(r, row, cx).into_any_element(),
+            }));
         div()
             .size_full()
             .max_w(px(1500.))
@@ -270,11 +275,23 @@ impl Shell {
                     .child(div().flex_none().text_size(px(26.)).line_height(px(32.)).font_weight(FontWeight::SEMIBOLD).child(exact(row.frees))),
             )
             .child(say("meta", format!("{}, last used {}", many(row.files, "file"), ago(row.changed, now()).to_lowercase())).text_color(t.ink2));
+        let again = kind.is_some_and(|k| !k.tool_only && matches!(k.group, Group::Rebuild | Group::Download)) && row.fate == Fate::Free;
+        let project = self.project_of(r).filter(|_| again && !self.is_busy());
         let buttons = div()
             .flex()
+            .flex_wrap()
             .gap(px(8.))
             .child(button("open", "Open the folder", Look::Small, true, t, on(cx, move |_, _, cx| cx.reveal_path(&path))))
-            .child(button("save", "Save the full file list", Look::Small, true, t, on(cx, move |this, _, cx| this.save_file_list(list_of.clone(), cx))));
+            .child(button("save", "Save the full file list", Look::Small, true, t, on(cx, move |this, _, cx| this.save_file_list(list_of.clone(), cx))))
+            .children(project.map(|project| {
+                let label = format!("Put {} to sleep", project.file_name().unwrap_or_default().to_string_lossy());
+                button("sleepy", label, Look::Small, true, t, {
+                    on(cx, move |this, _, cx| {
+                        this.sleepy = Some(project.clone());
+                        cx.notify();
+                    })
+                })
+            }));
         let why = div().flex_1().min_w_0().flex().flex_col().gap(px(5.)).child(strong("Why it is on the list")).children(
             facts.iter().map(|f| (f, false)).chain(notes.iter().map(|n| (n, true))).enumerate().map(|(i, (text, note))| {
                 let color = if note { t.amber_text } else { t.mark(1) };
@@ -303,6 +320,57 @@ impl Shell {
             .child(buttons)
             .child(div().flex().gap(px(32.)).child(why).child(back))
             .child(self.keep_box(r, row, cx))
+    }
+
+    /// Everything that goes when a project sleeps, before it does.
+    fn sleep_box(&self, project: &Path, cx: &Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        let rows = self.sleeps(project);
+        let name = project.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let total: u64 = rows.iter().map(|r| r.frees).sum();
+        let words = "Removes everything a build or an install makes again. What you wrote stays, and so does everything in Git.";
+        let more = rows.len().saturating_sub(12);
+        let project = project.to_owned();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .gap(px(16.))
+                    .child(heading("sleep-title", format!("Put {name} to sleep?")))
+                    .child(heading("sleep-size", size(total))),
+            )
+            .child(say("sleep-how", words).text_size(px(16.)).text_color(t.ink2))
+            .child(
+                div()
+                    .children(rows.iter().take(12).enumerate().map(|(i, row)| {
+                        line(t)
+                            .id(("goes", i))
+                            .role(Role::ListItem)
+                            .aria_label(SharedString::from(format!("{}, {}", row.shown, exact(row.frees))))
+                            .gap(px(14.))
+                            .min_h(px(38.))
+                            .child(mono(row.shown.clone()).flex_1().min_w_0().truncate())
+                            .child(div().flex_none().child(exact(row.frees)))
+                    }))
+                    .when(more > 0, |d| d.child(line(t).min_h(px(38.)).child(quiet(format!("and {more} more"), t)))),
+            )
+            .child(say("sleep-back", "It is on the first page afterwards. Waking it shows you what runs before anything does.").text_color(t.ink2))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .child(button("sleep-yes", "Put to sleep", Look::Solid, !self.is_busy(), t, on(cx, move |this, _, cx| this.put_to_sleep(&project, cx))))
+                    .child(button("sleep-no", "Not now", Look::Plain, true, t, {
+                        on(cx, |this, _, cx| {
+                            this.sleepy = None;
+                            cx.notify();
+                        })
+                    })),
+            )
     }
 
     /// The folder as blocks, by what is in it.

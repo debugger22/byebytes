@@ -1,12 +1,12 @@
 //! Clean up: how much can go, what it is, and where it sits on the disk.
 
-use super::{line, page, quiet};
+use super::{line, page, quiet, strong};
 use crate::{
     control::{Control, control},
     map::group_number,
     model::{Fate, From, Kind, Row},
     parts::{Look, Tick, button, check, headline, link, mono, say, swatch},
-    shell::{Phase, Shell, Topic, on},
+    shell::{Phase, Shell, Topic, Waking, on},
     words::{ago, exact, many, size},
 };
 use bb_engine::bb_store::{Keep, Until, now};
@@ -110,6 +110,7 @@ impl Shell {
         let right = div().flex_1().min_w_0().flex().flex_col().gap(px(16.)).child(self.disk_map(cx)).child(self.legend()).child(match self.topic {
             Topic::Kind(kind) => self.details(kind, cx),
             Topic::Held => self.holds(cx),
+            Topic::Asleep => self.sleepers(cx),
         });
         page("clean-page", cx).child(div().flex().items_start().gap(px(40.)).max_w(px(1400.)).mx_auto().child(left).child(right))
     }
@@ -141,7 +142,12 @@ impl Shell {
             all.push(div().flex().flex_col().child(head).children(rows).into_any_element());
         }
         if !self.known.held.is_empty() {
-            all.push(self.held_row(cx).into_any_element());
+            let total = self.known.held.iter().map(|h| h.what.frees).sum();
+            all.push(self.topic_row("held", "On hold", size(total), Topic::Held, cx).into_any_element());
+        }
+        if !self.known.asleep.is_empty() {
+            let projects = many(self.known.asleep.len() as u64, "project");
+            all.push(self.topic_row("asleep", "Asleep", projects, Topic::Asleep, cx).into_any_element());
         }
         div().flex().flex_col().gap(px(12.)).children(all)
     }
@@ -204,11 +210,11 @@ impl Shell {
             )
     }
 
-    fn held_row(&self, cx: &Context<Self>) -> impl IntoElement {
+    /// Something that is not on the map, but can come back.
+    fn topic_row(&self, id: &'static str, name: &'static str, right: String, topic: Topic, cx: &Context<Self>) -> impl IntoElement {
         let t = &self.theme;
-        let total: u64 = self.known.held.iter().map(|h| h.what.frees).sum();
         let hover = t.hover;
-        control("held", Role::Button, format!("On hold, {}", size(total)), t)
+        control(id, Role::Button, format!("{name}, {right}"), t)
             .flex()
             .items_center()
             .gap(px(10.))
@@ -217,15 +223,15 @@ impl Shell {
             .rounded(px(8.))
             .font_weight(FontWeight::BOLD)
             .cursor_pointer()
-            .when(self.topic == Topic::Held, |d| d.bg(hover))
+            .when(self.topic == topic, |d| d.bg(hover))
             .hover(move |s| s.bg(hover))
-            .on_click(on(cx, |this, _, cx| {
-                this.topic = Topic::Held;
+            .on_click(on(cx, move |this, _, cx| {
+                this.topic = topic;
                 cx.notify();
             }))
             .child(div().flex_none().size(px(16.)).rounded(px(4.)).border_2().border_color(t.kept))
-            .child(div().flex_1().child("On hold"))
-            .child(size(total))
+            .child(div().flex_1().child(name))
+            .child(right)
     }
 
     fn disk_map(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -368,6 +374,88 @@ impl Shell {
                     .child(button(("drop", i), "Delete now", Look::Small, true, t, on(cx, move |this, _, cx| this.end_hold(id, false, cx))))
             })))
             .into_any_element()
+    }
+
+    /// Projects that are only source now.
+    fn sleepers(&self, cx: &Context<Self>) -> AnyElement {
+        let t = &self.theme;
+        let total: u64 = self.known.asleep.iter().map(|a| a.freed).sum();
+        let words = "Only their source is left. Wake one, and its own package manager downloads what it needs. Your next build makes the rest.";
+        div()
+            .mt(px(8.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(div().flex().justify_between().child(crate::parts::heading("sleepers", "Asleep")).child(crate::parts::heading("sleepers-size", size(total))))
+            .child(say("sleepers-how", words).text_size(px(16.)).text_color(t.ink2))
+            .child(div().children(self.known.asleep.iter().enumerate().map(|(i, one)| {
+                let project = one.project.clone();
+                let name = crate::words::short(&project, &self.env.home);
+                let waking = self.waking.as_ref().filter(|w| w.project == project);
+                let since = if waking.is_some_and(|w| w.ask.is_none()) { "Waking".into() } else { ago(Some(one.since), now()) };
+                div()
+                    .child(
+                        line(t)
+                            .id(("sleeper", i))
+                            .gap(px(14.))
+                            .min_h(px(46.))
+                            .child(mono(name.clone()).flex_1().min_w_0().truncate())
+                            .child(quiet(since, t).flex_none())
+                            .child(div().flex_none().w(px(70.)).text_right().child(exact(one.freed)))
+                            .child(
+                                button(("wake", i), "Wake", Look::Small, !self.is_busy() && waking.is_none(), t, {
+                                    on(cx, move |this, _, cx| this.wake(project.clone(), cx))
+                                })
+                                .aria_description(SharedString::from(name)),
+                            ),
+                    )
+                    .children(waking.map(|w| self.wake_box(w, cx)))
+            })))
+            .into_any_element()
+    }
+
+    /// The commands someone has to allow, or what they say while they run.
+    fn wake_box(&self, waking: &Waking, cx: &Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        let frame = div().mb(px(12.)).p(px(16.)).rounded(px(14.)).bg(t.raise).border_1().border_color(t.line).flex().flex_col().items_start().gap(px(12.));
+        let Some(needs) = &waking.ask else {
+            let says = if waking.says.is_empty() { "Starting".to_owned() } else { waking.says.clone() };
+            return frame.child(say("wake-says", says.clone()).w_full().child(mono(says).truncate()));
+        };
+        let (project, commands) = (waking.project.clone(), needs.commands.clone());
+        frame
+            .child(strong("Run these to wake it?"))
+            .children(needs.steps.iter().enumerate().map(|(i, (command, folder))| {
+                let place = crate::words::short(folder, &self.env.home);
+                div()
+                    .id(("step", i))
+                    .role(Role::ListItem)
+                    .aria_label(SharedString::from(format!("{command}, in {place}")))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(mono(command.clone()).px(px(10.)).py(px(4.)).rounded(px(7.)).bg(t.code).text_color(t.code_ink))
+                    .child(quiet(format!("in {place}"), t))
+            }))
+            .child(
+                say("wake-how", "They also run the project's own scripts, which can do anything you can. Byebytes asks once, and again if they change.")
+                    .text_color(t.ink2),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .child(button("wake-yes", "Run and wake", Look::Solid, true, t, {
+                        on(cx, move |this, _, cx| this.run_wake(project.clone(), commands.clone(), cx))
+                    }))
+                    .child(button("wake-no", "Not now", Look::Plain, true, t, {
+                        on(cx, |this, _, cx| {
+                            this.waking = None;
+                            cx.notify();
+                        })
+                    })),
+            )
     }
 
     /// Notes and evidence of a row, for the page with all the details.

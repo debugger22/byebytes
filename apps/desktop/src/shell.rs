@@ -4,17 +4,17 @@ use crate::{
     control::{Follow, control},
     input::{Input, Typed},
     map::{BLOCKS, LEAVE, Map, Place},
-    model::{Cell, Fate, From, Model, Wishes, cells},
+    model::{Cell, Fate, From, Model, Row, Wishes, cells},
     parts::Click,
     stats::Stats,
     theme::{self, Theme, glow},
     work::{Job, News, Program, ask},
 };
 use bb_engine::{
-    bb_store::{self, Cleanup, Keep, Kept, Removal, Settings, Store, Table, Until, now},
-    talk::{Line, Ticked},
+    bb_store::{self, Asleep, Cleanup, Keep, Kept, Removal, Settings, Store, Table, Until, now},
+    talk::{Line, Needs, Ticked},
 };
-use bb_rules::RuleSet;
+use bb_rules::{Group, RuleSet};
 use bb_scan::{Part, Report};
 use gpui::{
     App, AppContext, ClickEvent, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyBinding, Role, SharedString, Subscription, UniformListScrollHandle,
@@ -140,6 +140,7 @@ pub struct Known {
     pub settings: Settings,
     pub keeps: Vec<Kept>,
     pub held: Vec<Removal>,
+    pub asleep: Vec<Asleep>,
     /// The scheduled cleanup that someone chose to skip.
     pub skipped: Option<u64>,
     pub last: Option<Cleanup>,
@@ -153,6 +154,7 @@ impl Known {
             settings: store.settings().map_err(text)?,
             keeps: store.keeps().map_err(text)?,
             held: store.in_state(bb_store::State::Held).map_err(text)?,
+            asleep: store.asleep().map_err(text)?,
             skipped: store.mark("skip").map_err(text)?,
             last: store.cleanups_since(0).map_err(text)?.pop(),
         })
@@ -168,6 +170,17 @@ impl Known {
 pub enum Topic {
     Kind(usize),
     Held,
+    Asleep,
+}
+
+/// A project on its way back.
+#[derive(Clone, Debug)]
+pub struct Waking {
+    pub project: PathBuf,
+    /// What a person has to allow first. Without it, it runs.
+    pub ask: Option<Needs>,
+    /// The last thing its package manager said.
+    pub says: String,
 }
 
 /// One line of the long list.
@@ -223,6 +236,9 @@ pub struct Shell {
     pub fates: HashMap<PathBuf, Fate>,
     pub problem: Option<String>,
     pub topic: Topic,
+    /// The project that someone may put to sleep, while they read what goes.
+    pub sleepy: Option<PathBuf>,
+    pub waking: Option<Waking>,
     pub hover: Option<usize>,
     pub list: List,
     pub find: Entity<Input>,
@@ -299,6 +315,8 @@ impl Shell {
             fates: HashMap::new(),
             problem: None,
             topic: Topic::Kind(0),
+            sleepy: None,
+            waking: None,
             hover: None,
             list: List {
                 open: HashSet::new(),
@@ -423,7 +441,12 @@ impl Shell {
 
     fn set_model(&mut self, model: Model, cx: &mut Context<Self>) {
         self.model = model;
-        if !matches!(self.topic, Topic::Kind(k) if k < self.model.kinds.len()) {
+        let is_there = match self.topic {
+            Topic::Kind(k) => k < self.model.kinds.len(),
+            Topic::Held => !self.known.held.is_empty(),
+            Topic::Asleep => !self.known.asleep.is_empty(),
+        };
+        if !is_there {
             self.topic = Topic::Kind(0);
         }
         self.lay_out();
@@ -505,7 +528,7 @@ impl Shell {
     // Jobs
 
     pub fn is_busy(&self) -> bool {
-        matches!(self.phase, Phase::Cleaning(_))
+        matches!(self.phase, Phase::Cleaning(_)) || self.waking.as_ref().is_some_and(|w| w.ask.is_none())
     }
 
     pub fn look(&mut self, cx: &mut Context<Self>) {
@@ -530,16 +553,15 @@ impl Shell {
     }
 
     pub fn remove(&mut self, ticked: Ticked, cx: &mut Context<Self>) {
+        self.remove_with(ticked, &["work", "chosen"], cx);
+    }
+
+    fn remove_with(&mut self, ticked: Ticked, args: &[&str], cx: &mut Context<Self>) {
         if self.is_busy() || ticked.items.is_empty() && ticked.worktrees.is_empty() {
             return;
         }
-        // The answer of a scan that is still running would be about files that are gone.
-        if self.looking.take().is_some()
-            && let Some(job) = self.job.take()
-        {
-            job.stop();
-        }
-        let started = serde_json::to_string(&ticked).map_err(|e| e.to_string()).and_then(|t| Job::start(&self.env.program, &["work", "chosen"], Some(t)));
+        self.stop_looking();
+        let started = serde_json::to_string(&ticked).map_err(|e| e.to_string()).and_then(|t| Job::start(&self.env.program, args, Some(t)));
         match started {
             Ok(job) => {
                 self.job = Some(job);
@@ -550,6 +572,77 @@ impl Shell {
                 self.hover = None;
                 self.lay_out();
                 self.mix_blocks();
+                self.beat(cx);
+            }
+            Err(e) => self.problem = Some(e),
+        }
+        cx.notify();
+    }
+
+    /// The answer of a scan that is still running would be about files that are gone.
+    fn stop_looking(&mut self) {
+        if self.looking.take().is_some()
+            && let Some(job) = self.job.take()
+        {
+            job.stop();
+        }
+    }
+
+    // Projects that sleep
+
+    /// Everything in a project that a build or an install makes again.
+    pub fn sleeps(&self, project: &Path) -> Vec<&Row> {
+        let again = |row: &Row| {
+            let kind = self.model.kinds.get(row.kind);
+            kind.is_some_and(|k| !k.tool_only && matches!(k.group, Group::Rebuild | Group::Download)) && matches!(row.from, From::Item(_))
+        };
+        self.model.rows.iter().filter(|r| r.fate == Fate::Free && r.path.starts_with(project) && again(r)).collect()
+    }
+
+    pub fn put_to_sleep(&mut self, project: &Path, cx: &mut Context<Self>) {
+        let of = |row: &Row| if let From::Item(i) = row.from { self.model.report.items.get(i).cloned() } else { None };
+        let items = self.sleeps(project).into_iter().filter_map(of).collect();
+        self.sleepy = None;
+        match project.to_str() {
+            Some(name) => self.remove_with(Ticked { items, worktrees: vec![] }, &["work", "chosen", "--sleep", name], cx),
+            None => self.problem = Some("The name of this folder cannot be written as text.".into()),
+        }
+    }
+
+    /// Find out what a project needs. It runs only if someone allowed exactly that before.
+    pub fn wake(&mut self, project: PathBuf, cx: &mut Context<Self>) {
+        if self.is_busy() {
+            return;
+        }
+        let (program, asked) = (self.env.program.clone(), project.clone());
+        let work = cx.background_executor().spawn(async move {
+            let text = ask(&program, &["work", "needs", &asked.to_string_lossy()])?;
+            serde_json::from_str::<Needs>(&text).map_err(|e| e.to_string())
+        });
+        cx.spawn(async move |this, cx| {
+            let needs = work.await;
+            let _ = this.update(cx, |this, cx| {
+                match needs {
+                    Ok(needs) if needs.agreed || needs.steps.is_empty() => this.run_wake(project, needs.commands, cx),
+                    Ok(needs) => this.waking = Some(Waking { project, ask: Some(needs), says: String::new() }),
+                    Err(e) => this.problem = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn run_wake(&mut self, project: PathBuf, commands: String, cx: &mut Context<Self>) {
+        if self.is_busy() {
+            return;
+        }
+        self.stop_looking();
+        match Job::start(&self.env.program, &["work", "wake", &project.to_string_lossy()], Some(commands)) {
+            Ok(job) => {
+                self.job = Some(job);
+                self.waking = Some(Waking { project, ask: None, says: String::new() });
+                self.problem = None;
                 self.beat(cx);
             }
             Err(e) => self.problem = Some(e),
@@ -621,6 +714,11 @@ impl Shell {
             News::Line(line) => match *line {
                 Line::Progress { folders, files } if self.looking.is_some() => self.looking = Some((folders, files)),
                 Line::Progress { .. } => {}
+                Line::Says(text) => {
+                    if let Some(waking) = &mut self.waking {
+                        waking.says = text;
+                    }
+                }
                 Line::Report(report) => self.new_report(*report, cx),
                 Line::Removed { path, frees } => self.went(path, frees, Fate::Gone, cx),
                 Line::Held { path, frees } => self.went(path, frees, Fate::Held, cx),
@@ -633,6 +731,14 @@ impl Shell {
             News::End(result) => {
                 self.job = None;
                 self.looking = None;
+                if self.waking.as_ref().is_some_and(|w| w.ask.is_none()) {
+                    self.waking = None;
+                    self.wishes_changed(true, cx);
+                    if result.is_ok() {
+                        // Some of it is there again, so the last scan is out of date.
+                        self.look(cx);
+                    }
+                }
                 if let Phase::Cleaning(done) = std::mem::take(&mut self.phase) {
                     self.phase = Phase::Done(done);
                     self.disk = bb_platform::free_space(&self.env.home).unwrap_or(self.disk);
@@ -765,6 +871,7 @@ impl Shell {
         self.list.at = at.min(self.list.entries.len().saturating_sub(1));
         self.list.scroll.scroll_to_item(self.list.at, gpui::ScrollStrategy::Nearest);
         self.list.scope = Scope::This;
+        self.sleepy = None;
         self.measure(cx);
         cx.notify();
     }

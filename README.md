@@ -51,6 +51,19 @@ target/release/byebytes need 40G            # make room for something now
 target/release/byebytes grew                # what grew since yesterday
 ```
 
+A project you will not touch for a while can sleep. That strips it to its source, and waking it runs the project's own package manager. You see the commands before they run the first time:
+
+```sh
+target/release/byebytes sleep ~/code/app    # shows the list, and asks
+target/release/byebytes wake ~/code/app     # npm ci, bundle install, or whatever it needs
+```
+
+Coding agents leave worktrees behind. Tell yours to run this when it is finished, from outside the worktree. It asks nothing, puts the worktree on hold for 7 days, and refuses if anything in it would be lost:
+
+```sh
+target/release/byebytes worktree done ~/code/app/.claude/worktrees/fix-login
+```
+
 ## How it stays safe
 
 <table>
@@ -77,13 +90,19 @@ It also counts honestly. Files shared with something that stays, such as hard li
 | **Android and JVM** | Gradle builds and caches, Kotlin/Native, Maven, emulators, SDK parts |
 | **JavaScript** | `node_modules`, Next.js and other framework output, npm, Yarn, pnpm and Bun caches, test browsers |
 | **Python** | virtual environments, tool caches, pip and uv caches |
-| **Everything else so far** | finished Git worktrees, Docker, Terraform, AI models |
+| **Go, .NET, C and C++** | build caches and modules, `bin` and `obj`, NuGet, CMake, Meson, Bazel, ccache, vcpkg, Conan |
+| **Flutter, Ruby, PHP, Elixir** | build folders, bundles, `vendor`, `deps` and the caches they share |
+| **Haskell, OCaml, Zig, Elm, Clojure, Scala, Julia** | build folders and package caches |
+| **Game engines** | Godot imports. Unity and Unreal are only shown |
+| **Cloud and AI** | Docker, Terraform, Pulumi, Helm, Minikube, CDK, and models from Ollama, Hugging Face and PyTorch |
+| **Editors and package managers** | caches of VS Code and its forks, Homebrew, Scoop |
+| **Git** | finished worktrees |
 
-More are planned in the [rules catalog](docs/rules-catalog.md). Each rule is a [few lines of text](rules), with test folders it must match and look-alikes it must leave alone. New ones are welcome.
+The [rules catalog](docs/rules-catalog.md) says what to watch out for in each place. Each rule is a [few lines of text](rules), with test folders it must match and look-alikes it must leave alone. New ones are welcome.
 
 ## What comes next
 
-Installers, a way to put a whole project to sleep, and rules for more tools. The [plan](PLAN.md) has the details.
+Installers, app updates and a beta. The [plan](PLAN.md) has the details.
 
 ## Licence
 

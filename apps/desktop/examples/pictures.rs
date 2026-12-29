@@ -14,10 +14,14 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 fn main() {
+    use bb_engine::{
+        bb_store::{Asleep, now},
+        talk::Needs,
+    };
     use bb_scan::{Part, Size};
     use byebytes_app::{
         prepare,
-        shell::{Done, Page, Phase, Shell},
+        shell::{Done, Page, Phase, Shell, Topic, Waking},
         theme::Theme,
     };
     use gpui::{AppContext, Context, VisualTestAppContext, Window, px, size};
@@ -49,6 +53,19 @@ fn main() {
             s.phase = Phase::Ready;
             s.look_inside(0, Some(0), window, cx);
         }),
+        ("sleep", |s, window, cx| {
+            s.look_inside(0, Some(0), window, cx);
+            s.sleepy = Some(s.env.home.join("code/relay"));
+        }),
+        ("asleep", |s, _, cx| {
+            s.go(Page::Clean, cx);
+            let at = |name: &str| s.env.home.join("code").join(name);
+            let one = |name: &str, days: u64, gb: u64| Asleep { project: at(name), since: now() - days * 86_400, freed: gb * GB };
+            s.known.asleep = vec![one("storefront", 3, 9), one("archive/raytrace", 41, 5)];
+            let steps = vec![("npm ci".into(), at("storefront")), ("bundle install".into(), at("storefront/api"))];
+            s.waking = Some(Waking { project: at("storefront"), ask: Some(Needs { steps, ..Needs::default() }), says: String::new() });
+            s.topic = Topic::Asleep;
+        }),
         ("keep", |s, _, cx| s.go(Page::Keep, cx)),
         ("worktrees", |s, _, cx| s.go(Page::Worktrees, cx)),
         ("stats", |s, _, cx| {
@@ -71,6 +88,8 @@ fn main() {
                     shell.problem = None;
                     shell.inside = false;
                     shell.hover = None;
+                    shell.sleepy = None;
+                    shell.waking = None;
                     shell.agent = Some(true);
                     shell.disk = (31 * GB, 494 * GB);
                     shell.set_theme(theme, cx);

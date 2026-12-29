@@ -15,8 +15,9 @@ use clap::{Args, Subcommand, ValueEnum};
 use std::{
     collections::{BTreeMap, HashMap},
     fmt::Write as _,
-    io::Write as _,
+    io::{BufRead as _, BufReader, Write as _},
     path::{Path, PathBuf},
+    process::Stdio,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
     time::Duration,
 };
@@ -181,7 +182,15 @@ pub enum Work {
     /// Scan for the window: says how far it is, then prints the whole report
     Look,
     /// Clean exactly what is ticked in the window. Reads the list from standard input
-    Chosen,
+    Chosen {
+        /// Remember that this project is asleep now
+        #[arg(long)]
+        sleep: Option<PathBuf>,
+    },
+    /// Say what it takes to wake a project
+    Needs { project: PathBuf },
+    /// Wake a project. Reads the commands that a person allowed from standard input
+    Wake { project: PathBuf },
 }
 
 /// Wait a little when a person is cleaning at the same moment.
@@ -198,7 +207,7 @@ fn open_soon(home: &Path, var: Var<'_>) -> Result<Engine, String> {
 /// Prints one line of JSON for the agent.
 pub fn work(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, work: &Work) -> Result<String, String> {
     // Nobody waits for this, except after a click.
-    if !matches!(work, Work::Offer { .. } | Work::Look | Work::Chosen) {
+    if !matches!(work, Work::Offer { .. } | Work::Look | Work::Chosen { .. } | Work::Needs { .. } | Work::Wake { .. }) {
         bb_platform::go_background();
     }
     let text = |e: bb_engine::bb_store::Error| e.to_string();
@@ -222,9 +231,18 @@ pub fn work(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, work: &Work) -> Re
             remember(&mut engine, scanner, home, &report)?;
             return serde_json::to_string(&Line::Report(Box::new(report))).map(|t| t + "\n").map_err(|e| e.to_string());
         }
-        Work::Chosen => {
+        Work::Chosen { sleep } => {
             drop(store);
-            return chosen(scanner, home, var);
+            return chosen(scanner, home, var, sleep.as_deref());
+        }
+        Work::Needs { project } => {
+            drop(store);
+            let needs = crate::clean::needs(&open_soon(home, var)?, scanner, project)?;
+            return serde_json::to_string(&needs).map(|t| t + "\n").map_err(|e| e.to_string());
+        }
+        Work::Wake { project } => {
+            drop(store);
+            return wake(scanner, home, var, project);
         }
         Work::EndHolds => {
             let engine = open_soon(home, var)?;
@@ -272,7 +290,7 @@ fn say(line: &Line) {
 }
 
 /// There is no new scan, because every item is checked again by itself right before it goes.
-fn chosen(scanner: &Scanner<'_>, home: &Path, var: Var<'_>) -> Result<String, String> {
+fn chosen(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, sleep: Option<&Path>) -> Result<String, String> {
     let ticked: Ticked = serde_json::from_reader(std::io::stdin().lock()).map_err(|e| e.to_string())?;
     let report = Report { items: ticked.items, worktrees: ticked.worktrees, ..Report::default() };
     let mut engine = open_soon(home, var)?;
@@ -281,7 +299,9 @@ fn chosen(scanner: &Scanner<'_>, home: &Path, var: Var<'_>) -> Result<String, St
     for path in plan.kept.iter().chain(&plan.tool_only) {
         say(&Line::Left { path: path.clone(), reason: "is kept, or only its own tool can remove it".into() });
     }
+    let mut removed = false;
     let run = engine.run(&plan, scanner, |entry, outcome| {
+        removed |= matches!(outcome, Outcome::Removed { .. });
         let path = entry.target.path().to_owned();
         say(&match outcome {
             Outcome::Removed { frees } => Line::Removed { path, frees: *frees },
@@ -289,7 +309,59 @@ fn chosen(scanner: &Scanner<'_>, home: &Path, var: Var<'_>) -> Result<String, St
             Outcome::Skipped { reason } | Outcome::Unfinished { reason } => Line::Left { path, reason: reason.clone() },
         });
     });
-    run.map(|_| String::new()).map_err(|e| e.to_string())
+    let cleanup = run.map_err(|e| e.to_string())?;
+    if let Some(project) = sleep.filter(|_| removed) {
+        engine.store().put_to_sleep(project, cleanup).map_err(|e| e.to_string())?;
+    }
+    Ok(String::new())
+}
+
+/// Nobody can answer a question here, so it only runs what a person has already seen.
+fn wake(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, project: &Path) -> Result<String, String> {
+    let allowed = std::io::read_to_string(std::io::stdin().lock()).map_err(|e| e.to_string())?;
+    let engine = open_soon(home, var)?;
+    let needs = crate::clean::needs(&engine, scanner, project)?;
+    if needs.commands != allowed {
+        return Err("what this project needs has changed. Look at the commands again".into());
+    }
+    engine.store().agree(project, &allowed).map_err(|e| e.to_string())?;
+    // An install can take long, and a cleanup elsewhere must not wait for it.
+    drop(engine);
+    for (text, folder) in needs.steps {
+        say(&Line::Says(text.clone()));
+        let step = bb_engine::wake::Step { folder, text };
+        let mut command = bb_engine::wake::command(&step, home).map_err(|e| format!("{} {e}", short(project, home)))?;
+        let started = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+        let mut child = started.map_err(|e| format!("{} did not start: {e}", step.text))?;
+        let (out, complaints) = (child.stdout.take(), child.stderr.take());
+        let complaints = std::thread::scope(|s| {
+            s.spawn(|| out.map(pass_on));
+            s.spawn(|| complaints.map(pass_on).unwrap_or_default()).join().unwrap_or_default()
+        });
+        if !child.wait().map_err(|e| e.to_string())?.success() {
+            let is_error = |l: &&String| l.to_lowercase().contains("err");
+            let why = complaints.iter().find(is_error).or(complaints.last()).map(|l| format!(": {l}")).unwrap_or_default();
+            return Err(format!("{} did not work{why}", step.text));
+        }
+    }
+    open_soon(home, var)?.store().woke(project).map_err(|e| e.to_string())?;
+    Ok(String::new())
+}
+
+/// Tell the window every line, and return the last ones.
+fn pass_on(from: impl std::io::Read) -> Vec<String> {
+    let mut last = std::collections::VecDeque::new();
+    for line in BufReader::new(from).split(b'\n').map_while(Result::ok) {
+        let line = String::from_utf8_lossy(&line).trim().to_owned();
+        if !line.is_empty() {
+            say(&Line::Says(line.clone()));
+            last.push_back(line);
+            if last.len() > 200 {
+                last.pop_front();
+            }
+        }
+    }
+    last.into()
 }
 
 fn folders(home: &Path, settings: &Settings) -> Vec<PathBuf> {

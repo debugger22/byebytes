@@ -266,6 +266,8 @@ Every designed screen in GPUI: Clean up, Look inside, Keep, Worktrees, Stats, Sc
 
 **Done when:** every rule in the catalog has been checked against the real tool.
 
+**So far:** projects sleep and wake, on the command line and in the window. Waking shows the commands and asks once per project, and again when they change. `byebytes worktree done` works. 110 rules cover the catalog, apart from the places it lists as left out. [`rules/real`](rules/real) makes a project with each real tool, removes what it left, and makes it again, on GitHub's machines for all three systems.
+
 ### Phase 6: Ship
 Signing, installers, app updates, landing page, and a beta long enough for at least two weekly cleanups on real computers.
 

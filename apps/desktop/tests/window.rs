@@ -374,20 +374,48 @@ fn write(path: &Path, text: &str) {
     fs::OpenOptions::new().append(true).open(path).unwrap().set_modified(SystemTime::now() - Duration::from_secs(30 * DAY)).unwrap();
 }
 
-#[gpui::test]
-fn a_real_cleanup_takes_only_what_was_ticked(cx: &mut TestAppContext) {
-    let temp = tempfile::tempdir().unwrap();
-    let base = bb_scan::real_path(temp.path()).unwrap();
-    let mut env = common::made_up_computer(&base, false);
+/// A person's computer with nothing on it yet, and the real program.
+fn real_computer(base: &Path) -> Env {
+    let mut env = common::made_up_computer(base, false);
     env.home = base.join("person");
     env.data = base.join("history");
     env.program.path = program();
     env.program.vars =
-        vec![("HOME", env.home.clone()), ("USERPROFILE", env.home.clone()), ("BYEBYTES_DATA", env.data.clone()), ("BYEBYTES_ONLY_INSIDE", base.clone())];
+        vec![("HOME", env.home.clone()), ("USERPROFILE", env.home.clone()), ("BYEBYTES_DATA", env.data.clone()), ("BYEBYTES_ONLY_INSIDE", base.to_owned())];
     // Windows needs these to start anything at all.
-    for name in ["PATH", "SystemRoot", "SYSTEMDRIVE", "TEMP", "TMP", "PATHEXT"] {
+    for name in ["SystemRoot", "SYSTEMDRIVE", "TEMP", "TMP", "PATHEXT"] {
         env.program.vars.extend(std::env::var_os(name).map(|v| (name, v.into())));
     }
+    // Made-up programs come first, so no test ever starts a real package manager.
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    env.program.vars.push(("PATH", std::env::join_paths(std::iter::once(base.join("bin")).chain(std::env::split_paths(&path))).unwrap().into()));
+    fs::create_dir_all(&env.data).unwrap();
+    env.store().unwrap().save_settings(&Settings { unused_days: 0, ..Default::default() }).unwrap();
+    env
+}
+
+impl Screen<'_> {
+    #[track_caller]
+    fn wait(&mut self, what: &str, done: impl Fn(&Shell) -> bool) {
+        let start = Instant::now();
+        while !self.shell.read_with(self.cx, |s, _| done(s)) {
+            let state = self.shell.read_with(self.cx, |s, _| format!("{:?} {:?} {:?} {:?}", s.phase, s.looking, s.waking, s.problem));
+            assert!(start.elapsed() < Duration::from_secs(30), "{what} never ended: {state}");
+            std::thread::sleep(Duration::from_millis(10));
+            self.settle();
+        }
+    }
+
+    fn problem(&mut self) -> Option<String> {
+        self.shell.read_with(self.cx, |s, _| s.problem.clone())
+    }
+}
+
+#[gpui::test]
+fn a_real_cleanup_takes_only_what_was_ticked(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let base = bb_scan::real_path(temp.path()).unwrap();
+    let env = real_computer(&base);
     let app = |name: &str| env.home.join("code").join(name);
     for name in ["one", "two"] {
         write(&app(name).join("Cargo.toml"), "[package]");
@@ -397,19 +425,9 @@ fn a_real_cleanup_takes_only_what_was_ticked(cx: &mut TestAppContext) {
         write(&app(name).join("target/debug/app"), &"a program ".repeat(20_000));
         assert!(Command::new("git").arg("-C").arg(app(name)).args(["init", "-q"]).status().unwrap().success());
     }
-    env.store().unwrap().save_settings(&bb_store::Settings { unused_days: 0, ..Default::default() }).unwrap();
 
     let mut screen = Screen::open(env.clone(), cx);
-    let wait = |screen: &mut Screen, what: &str, done: fn(&Shell) -> bool| {
-        let start = Instant::now();
-        while !screen.shell.read_with(screen.cx, |s, _| done(s)) {
-            let state = screen.shell.read_with(screen.cx, |s, _| format!("{:?} {:?} {:?}", s.phase, s.looking, s.problem));
-            assert!(start.elapsed() < Duration::from_secs(30), "{what} never ended: {state}");
-            std::thread::sleep(Duration::from_millis(10));
-            screen.settle();
-        }
-    };
-    wait(&mut screen, "the first look", |s| s.looking.is_none() && !s.model.rows.is_empty());
+    screen.wait("the first look", |s| s.looking.is_none() && !s.model.rows.is_empty());
     assert_eq!(screen.shell.read_with(screen.cx, |s, _| (s.problem.clone(), s.model.rows.len())), (None, 2));
 
     // Keep the first one off the list, and clean.
@@ -418,9 +436,9 @@ fn a_real_cleanup_takes_only_what_was_ticked(cx: &mut TestAppContext) {
     screen.press("home down space");
     let left = screen.shell.read_with(screen.cx, |s, _| s.model.rows.iter().find(|r| !r.ticked).unwrap().path.clone());
     screen.use_control("Clean ");
-    wait(&mut screen, "the cleanup", |s| matches!(s.phase, Phase::Done(_)));
+    screen.wait("the cleanup", |s| matches!(s.phase, Phase::Done(_)));
     screen.must_say("Everything you wrote is still here.");
-    assert_eq!(screen.shell.read_with(screen.cx, |s, _| s.problem.clone()), None);
+    assert_eq!(screen.problem(), None);
     for name in ["one", "two"] {
         assert_eq!(app(name).join("target").exists(), app(name).join("target") == left, "{name}");
         assert!(app(name).join("src/main.rs").exists());
@@ -428,7 +446,80 @@ fn a_real_cleanup_takes_only_what_was_ticked(cx: &mut TestAppContext) {
     assert_eq!(env.store().unwrap().totals().unwrap().removed, 1);
     // Look again, and only the one that was left is there.
     screen.use_control("Look again");
-    wait(&mut screen, "the second look", |s| s.looking.is_none() && matches!(s.phase, Phase::Ready));
+    screen.wait("the second look", |s| s.looking.is_none() && matches!(s.phase, Phase::Ready));
     screen.settle();
     assert_eq!(screen.shell.read_with(screen.cx, |s, _| s.model.rows.iter().map(|r| r.path.clone()).collect::<Vec<_>>()), [left]);
+}
+
+#[gpui::test]
+fn a_project_sleeps_and_wakes(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let base = bb_scan::real_path(temp.path()).unwrap();
+    let env = real_computer(&base);
+    let app = env.home.join("code/shop");
+    let npm = base.join(if cfg!(windows) { "bin/npm.cmd" } else { "bin/npm" });
+    let script = if cfg!(windows) {
+        "@if exist broken echo npm error no network 1>&2\r\n@if exist broken exit /b 4\r\n@mkdir node_modules\r\n@echo {}> node_modules\\.package-lock.json\r\n"
+    } else {
+        "#!/bin/sh\nif [ -e broken ]; then echo npm error no network >&2; exit 4; fi\nmkdir node_modules && echo '{}' > node_modules/.package-lock.json\n"
+    };
+    write(&npm, script);
+    #[cfg(unix)]
+    fs::set_permissions(&npm, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    for (file, text) in [("package.json", "{}"), ("package-lock.json", "{}"), (".gitignore", "node_modules/\ntarget/\n"), ("Cargo.toml", "[package]")] {
+        write(&app.join(file), text);
+    }
+    write(&app.join("node_modules/.package-lock.json"), "{}");
+    write(&app.join("target/CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55");
+    write(&env.home.join("code/other/Cargo.toml"), "[package]");
+    write(&env.home.join("code/other/.gitignore"), "target/\n");
+    write(&env.home.join("code/other/target/CACHEDIR.TAG"), &format!("Signature: 8a477f597d28d172789f06886806bc55{}", " ".repeat(9000)));
+    for name in ["shop", "other"] {
+        assert!(Command::new("git").arg("-C").arg(env.home.join("code").join(name)).args(["init", "-q"]).status().unwrap().success());
+    }
+
+    let mut screen = Screen::open(env.clone(), cx);
+    screen.wait("the first look", |s| s.looking.is_none() && !s.model.rows.is_empty());
+    screen.use_control("Look inside before you clean");
+    screen.use_control("Find a folder or project");
+    screen.cx.simulate_input("shop/target".replace('/', std::path::MAIN_SEPARATOR_STR).as_str());
+    screen.settle();
+    screen.tab_to("Folders.");
+    screen.press("home down");
+    screen.use_control("Put shop to sleep");
+    // Nothing goes before a person has seen all of it.
+    screen.must_say("Put shop to sleep?");
+    screen.must_say("~/code/shop/node_modules");
+    screen.must_say("~/code/shop/target");
+    assert!(app.join("node_modules").exists());
+    screen.use_control("Put to sleep");
+    screen.wait("falling asleep", |s| matches!(s.phase, Phase::Done(_)));
+    assert_eq!(screen.problem(), None);
+    assert!(!app.join("node_modules").exists() && !app.join("target").exists() && app.join("package.json").exists());
+    assert!(env.home.join("code/other/target").exists());
+
+    screen.use_control("Asleep, 1 project");
+    screen.use_control("Wake");
+    screen.wait("the question", |s| s.waking.is_some() || s.problem.is_some());
+    screen.settle();
+    screen.must_say("npm ci, in ~");
+    assert!(!app.join("node_modules").exists(), "it only asks");
+    screen.use_control("Not now");
+    assert!(!screen.says("npm ci"));
+
+    // An install that fails says why, and the project stays on the list.
+    write(&app.join("broken"), "");
+    screen.use_control("Wake");
+    screen.wait("the question", |s| s.waking.is_some());
+    screen.use_control("Run and wake");
+    screen.wait("the install that fails", |s| s.waking.is_none());
+    assert!(screen.problem().unwrap().contains("npm error no network"));
+    fs::remove_file(app.join("broken")).unwrap();
+    screen.use_control("Wake");
+    // It was allowed before, so it starts at once.
+    screen.wait("the install", |s| s.known.asleep.is_empty());
+    assert!(app.join("node_modules/.package-lock.json").exists());
+    screen.wait("the look after it", |s| s.looking.is_none() && s.waking.is_none());
+    screen.settle();
+    assert!(!screen.says("Asleep"));
 }
