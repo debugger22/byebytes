@@ -67,7 +67,7 @@ fn run(command: Command) -> Result<String, String> {
             if json {
                 return serde_json::to_string_pretty(&report).map(|t| t + "\n").map_err(|e| e.to_string());
             }
-            Ok(describe(&report, &home, all))
+            Ok(describe(&report, &home, all, Paint::for_terminal()))
         }
         Command::Why { folder } => why(&scanner, &folder),
         Command::Rules => {
@@ -115,7 +115,39 @@ fn heading(group: Group) -> &'static str {
     }
 }
 
-fn describe(report: &Report, home: &Path, all: bool) -> String {
+/// Colours, when a person is reading at a terminal.
+#[derive(Clone, Copy)]
+struct Paint(bool);
+
+impl Paint {
+    fn for_terminal() -> Self {
+        Self(
+            std::io::stdout().is_terminal()
+                && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())
+                && std::env::var_os("TERM").is_none_or(|t| t != "dumb"),
+        )
+    }
+
+    fn with(self, code: &str, text: &str) -> String {
+        if self.0 { format!("\x1b[{code}m{text}\x1b[0m") } else { text.to_owned() }
+    }
+
+    fn title(self, size: u64, group: Group, text: &str) -> String {
+        let code = match group {
+            Group::Rebuild => "1;33",
+            Group::Download => "1;35",
+            Group::Look => "1;36",
+            Group::Report => "1;90",
+        };
+        self.with(code, &format!("{:>9}  {text}", bytes(size)))
+    }
+
+    fn quiet(self, text: &str) -> String {
+        self.with("90", text)
+    }
+}
+
+fn describe(report: &Report, home: &Path, all: bool, paint: Paint) -> String {
     let mut out = String::new();
     for group in [Group::Rebuild, Group::Download, Group::Look, Group::Report] {
         let mut kinds: BTreeMap<&str, Vec<&Item>> = BTreeMap::new();
@@ -130,14 +162,14 @@ fn describe(report: &Report, home: &Path, all: bool) -> String {
             continue;
         }
         let total: u64 = kinds.iter().map(|k| k.1).sum::<u64>() + docker.iter().map(|d| if group == Group::Report { d.used } else { d.frees }).sum::<u64>();
-        let _ = writeln!(out, "{:>9}  {}", bytes(total), heading(group));
+        let _ = writeln!(out, "{}", paint.title(total, group, heading(group)));
         for (name, size, items) in kinds {
             let _ = writeln!(out, "\n{:>9}  {name}", bytes(size));
             let show = if all { items.len() } else { 5 };
             for item in items.iter().take(show) {
-                let _ = writeln!(out, "{:>9}    {}  {}", bytes(space(item)), short(&item.path, home), ago(item.size.changed));
+                let _ = writeln!(out, "{:>9}    {}  {}", bytes(space(item)), short(&item.path, home), paint.quiet(&ago(item.size.changed)));
                 for note in &item.notes {
-                    let _ = writeln!(out, "{:>9}    {note}", "");
+                    let _ = writeln!(out, "{:>9}    {}", "", paint.quiet(note));
                 }
             }
             if items.len() > show {
@@ -149,7 +181,7 @@ fn describe(report: &Report, home: &Path, all: bool) -> String {
         }
         out.push('\n');
     }
-    worktrees(&mut out, report, home, all);
+    worktrees(&mut out, report, home, all, paint);
     let _ = writeln!(out, "Looked at {} folders in {:.1} s. Nothing was changed.", count(report.folders_looked_at), report.took.as_secs_f64());
     if report.docker_silent {
         out.push_str("Docker is running but did not answer, so it is not included.\n");
@@ -160,21 +192,21 @@ fn describe(report: &Report, home: &Path, all: bool) -> String {
     out
 }
 
-fn worktrees(out: &mut String, report: &Report, home: &Path, all: bool) {
+fn worktrees(out: &mut String, report: &Report, home: &Path, all: bool, paint: Paint) {
     let (missing, present): (Vec<&Worktree>, Vec<&Worktree>) = report.worktrees.iter().partition(|w| w.missing);
     let (finished, holding): (Vec<&Worktree>, Vec<&Worktree>) = present.into_iter().partition(|w| w.finished);
     for (title, trees) in [("Finished worktrees: nothing in them would be lost", finished), ("Worktrees that still hold something", holding)] {
         if trees.is_empty() {
             continue;
         }
-        let _ = writeln!(out, "{:>9}  {title}", bytes(trees.iter().map(|w| w.size.frees).sum()));
+        let _ = writeln!(out, "{}\n", paint.title(trees.iter().map(|w| w.size.frees).sum(), Group::Look, title));
         let show = if all { trees.len() } else { 8 };
         for tree in trees.iter().take(show) {
-            let _ = writeln!(out, "{:>9}    {}  {}", bytes(tree.size.frees), short(&tree.path, home), ago(tree.size.changed));
+            let _ = writeln!(out, "{:>9}    {}  {}", bytes(tree.size.frees), short(&tree.path, home), paint.quiet(&ago(tree.size.changed)));
             if !tree.reasons.is_empty() {
                 let reasons: Vec<_> = tree.reasons.iter().map(|r| r.text()).collect();
                 let examples = if tree.examples.is_empty() { String::new() } else { format!(": {}", tree.examples.join(", ")) };
-                let _ = writeln!(out, "{:>9}    It {}{examples}", "", reasons.join(", and "));
+                let _ = writeln!(out, "{:>9}    {}", "", paint.quiet(&format!("It {}{examples}", reasons.join(", and "))));
             }
         }
         if trees.len() > show {
@@ -277,6 +309,59 @@ mod tests {
         }
         assert_eq!(ago(None), "");
         assert_eq!(ago(Some(u64::MAX)), "today");
+    }
+
+    /// The example in the README comes from here, so it always shows what the tool really prints.
+    #[test]
+    fn the_example_is_current() {
+        use bb_scan::{Reason, Size};
+        let home = Path::new("/home/ada");
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let size = |gb: f64, days: u64| Size { files: 1, used: (gb * 1e9) as u64, frees: (gb * 1e9) as u64, changed: Some(now - days * 86400), unreadable: 0 };
+        let item = |name: &str, group, path: &str, gb, days| Item {
+            rule: String::new(),
+            name: name.into(),
+            group,
+            path: home.join(path),
+            size: size(gb, days),
+            evidence: vec![],
+            notes: vec![],
+            restore: String::new(),
+        };
+        let tree = |path: &str, gb, days, reasons: Vec<Reason>, examples: &[&str]| Worktree {
+            path: home.join(path),
+            repo: home.join("code/shop"),
+            branch: None,
+            size: size(gb, days),
+            finished: reasons.is_empty(),
+            reasons,
+            examples: examples.iter().map(|e| (*e).to_owned()).collect(),
+            missing: false,
+        };
+        let report = Report {
+            items: vec![
+                item("Rust target folders", Group::Rebuild, "code/engine/target", 18.9, 3),
+                item("Rust target folders", Group::Rebuild, "code/old-game/target", 12.5, 240),
+                item("Gradle and Android builds", Group::Rebuild, "code/shop-android/app/build", 9.3, 12),
+                item("node_modules", Group::Download, "code/shop/node_modules", 2.4, 1),
+                item("node_modules", Group::Download, "code/blog/node_modules", 1.1, 400),
+                item("Simulators", Group::Look, "Library/Developer/CoreSimulator/Devices/4DB6", 7.5, 90),
+            ],
+            worktrees: vec![
+                tree("code/shop/.claude/worktrees/fix-login", 1.8, 9, vec![], &[]),
+                tree("code/shop/.claude/worktrees/new-checkout", 1.7, 2, vec![Reason::Changes], &["src/cart.rs"]),
+            ],
+            folders_looked_at: 160_229,
+            took: Duration::from_millis(36_200),
+            ..Report::default()
+        };
+        let text = describe(&report, home, false, Paint(false)).replace('\\', "/");
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/scan.txt");
+        if std::env::var_os("UPDATE_EXAMPLE").is_some() {
+            std::fs::write(&file, &text).unwrap();
+        }
+        assert_eq!(text, std::fs::read_to_string(&file).unwrap(), "run the tests with UPDATE_EXAMPLE=1, then make docs/images/scan.svg again");
+        assert!(describe(&report, home, false, Paint(true)).contains("\x1b[1;33m"));
     }
 
     #[test]

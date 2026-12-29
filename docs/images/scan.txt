@@ -1,0 +1,30 @@
+  40.7 GB  Rebuild: your next build makes it again
+
+  31.4 GB  Rust target folders
+  18.9 GB    ~/code/engine/target  3 days ago
+  12.5 GB    ~/code/old-game/target  8 months ago
+
+   9.3 GB  Gradle and Android builds
+   9.3 GB    ~/code/shop-android/app/build  12 days ago
+
+   3.5 GB  Download: your tools fetch it again
+
+   3.5 GB  node_modules
+   2.4 GB    ~/code/shop/node_modules  yesterday
+   1.1 GB    ~/code/blog/node_modules  13 months ago
+
+   7.5 GB  Look first: check before removing
+
+   7.5 GB  Simulators
+   7.5 GB    ~/Library/Developer/CoreSimulator/Devices/4DB6  3 months ago
+
+   1.8 GB  Finished worktrees: nothing in them would be lost
+
+   1.8 GB    ~/code/shop/.claude/worktrees/fix-login  9 days ago
+
+   1.7 GB  Worktrees that still hold something
+
+   1.7 GB    ~/code/shop/.claude/worktrees/new-checkout  2 days ago
+             It has uncommitted changes: src/cart.rs
+
+Looked at 160,229 folders in 36.2 s. Nothing was changed.

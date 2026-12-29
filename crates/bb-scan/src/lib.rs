@@ -125,6 +125,16 @@ impl<'a> Scanner<'a> {
     }
 
     pub fn scan(&self, roots: &[PathBuf], progress: &Progress) -> Report {
+        // More threads than this only wait for each other inside the system. On an 18-core Mac,
+        // 8 took 36 s, 12 took 39 s and 18 took 68 s, with three times the load.
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
+        match rayon::ThreadPoolBuilder::new().num_threads(threads).build() {
+            Ok(pool) => pool.install(|| self.scan_here(roots, progress)),
+            Err(_) => self.scan_here(roots, progress),
+        }
+    }
+
+    fn scan_here(&self, roots: &[PathBuf], progress: &Progress) -> Report {
         let start = Instant::now();
         let mut report = Report::default();
         // Docker can be slow to answer, or never answer, so nothing else waits for it.
