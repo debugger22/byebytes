@@ -1,0 +1,106 @@
+[[rule]]
+id = "node-modules"
+name = "node_modules"
+group = "download"
+folder = ["node_modules"]
+beside = ["package.json"]
+contains = [".package-lock.json", ".modules.yaml", ".yarn-integrity", ".yarn-state.yml", ".bin"]
+git_ignored = true
+pinned_by = ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"]
+restore = "Install with the package manager the project uses"
+
+[[rule]]
+id = "nextjs"
+name = "Web framework output"
+group = "rebuild"
+folder = [".next"]
+beside = ["package.json"]
+contains = ["build-manifest.json", "BUILD_ID", "server", "cache", "trace", "dev", "types"]
+git_ignored = true
+restore = "next build, or start the dev server"
+
+[[rule]]
+id = "web-framework-output"
+name = "Web framework output"
+group = "rebuild"
+folder = [".nuxt", ".output", ".svelte-kit", ".astro", ".angular", ".parcel-cache", ".expo", ".turbo", ".vite", ".docusaurus"]
+beside = ["package.json"]
+git_ignored = true
+restore = "Build the project, or start its dev server"
+
+[[rule]]
+id = "web-build-output"
+name = "Web framework output"
+group = "rebuild"
+folder = ["dist", "build", "out"]
+beside = ["package.json"]
+npm_script = "build"
+git_ignored = true
+restore = "Run the project's build script"
+
+[[rule]]
+id = "npm-cache"
+name = "JavaScript package caches"
+group = "download"
+at.macos = ["~/.npm/_cacache"]
+at.linux = ["~/.npm/_cacache"]
+at.windows = ["${LOCALAPPDATA}/npm-cache/_cacache"]
+contains = ["content-v2", "index-v5"]
+restore = "npm downloads packages again when needed"
+
+[[rule]]
+id = "yarn-cache"
+name = "JavaScript package caches"
+group = "download"
+at.macos = ["~/Library/Caches/Yarn"]
+at.linux = ["~/.cache/yarn"]
+at.windows = ["${LOCALAPPDATA}/Yarn/Cache"]
+contains = ["v*"]
+restore = "Yarn downloads packages again when needed"
+
+[[rule]]
+id = "bun-cache"
+name = "JavaScript package caches"
+group = "download"
+at.any = ["~/.bun/install/cache"]
+contains = ["*@*"]
+restore = "Bun downloads packages again when needed"
+
+[[rule]]
+id = "pnpm-store"
+name = "JavaScript package caches"
+group = "download"
+at.macos = ["~/Library/pnpm/store"]
+at.linux = ["~/.local/share/pnpm/store"]
+at.windows = ["${LOCALAPPDATA}/pnpm/store"]
+contains = ["v*/files", "v*/index"]
+restore = "pnpm downloads packages again when needed"
+
+[[rule]]
+id = "playwright-browsers"
+name = "Test browsers"
+group = "download"
+at.macos = ["~/Library/Caches/ms-playwright"]
+at.linux = ["~/.cache/ms-playwright"]
+at.windows = ["${LOCALAPPDATA}/ms-playwright"]
+each = true
+contains = ["INSTALLATION_COMPLETE"]
+restore = "npx playwright install"
+
+[[rule]]
+id = "puppeteer-browsers"
+name = "Test browsers"
+group = "download"
+at.any = ["~/.cache/puppeteer"]
+contains = ["chrome", "chrome-headless-shell", "firefox"]
+restore = "npx puppeteer browsers install"
+
+[[rule]]
+id = "nvm-versions"
+name = "Node versions"
+group = "look"
+at.macos = ["${NVM_DIR:-~/.nvm}/versions/node"]
+at.linux = ["${NVM_DIR:-~/.nvm}/versions/node"]
+each = true
+contains = ["bin/node"]
+restore = "nvm install. Global packages for that version are lost"

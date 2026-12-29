@@ -1,0 +1,42 @@
+[[rule]]
+id = "rust-target"
+name = "Rust target folders"
+group = "rebuild"
+folder = ["target"]
+beside = ["Cargo.toml"]
+contains = ["CACHEDIR.TAG", ".rustc_info.json"]
+git_ignored = true
+restore = "cargo build"
+
+[[rule]]
+id = "rust-shared-target"
+name = "Rust target folders"
+group = "rebuild"
+setting = "cargo-target-dir"
+contains = ["CACHEDIR.TAG", ".rustc_info.json"]
+restore = "cargo build, in each project that uses it"
+
+[[rule]]
+id = "cargo-registry"
+name = "Cargo downloads"
+group = "download"
+at.any = ["${CARGO_HOME:-~/.cargo}/registry"]
+contains = ["index", "cache"]
+restore = "Cargo downloads crates again when a build needs them"
+
+[[rule]]
+id = "cargo-git"
+name = "Cargo downloads"
+group = "download"
+at.any = ["${CARGO_HOME:-~/.cargo}/git"]
+contains = ["db", "checkouts"]
+restore = "Cargo downloads crates again when a build needs them"
+
+[[rule]]
+id = "rust-toolchains"
+name = "Rust toolchains"
+group = "look"
+at.any = ["${RUSTUP_HOME:-~/.rustup}/toolchains"]
+each = true
+contains = ["bin/rustc", "bin/rustc.exe"]
+restore = "rustup toolchain install"

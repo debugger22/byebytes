@@ -1,0 +1,93 @@
+[[rule]]
+id = "gradle-build"
+name = "Gradle and Android builds"
+group = "rebuild"
+folder = ["build"]
+beside = ["build.gradle", "build.gradle.kts"]
+contains = ["intermediates", "outputs", "tmp", "classes", "libs", "kotlin", "generated", "reports"]
+git_ignored = true
+restore = "./gradlew build"
+
+[[rule]]
+id = "gradle-project-cache"
+name = "Gradle and Android builds"
+group = "rebuild"
+folder = [".gradle"]
+beside = ["settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts", "gradlew"]
+contains = ["*/fileHashes", "buildOutputCleanup", "file-system.probe", "vcs-1"]
+git_ignored = true
+restore = "./gradlew build"
+
+[[rule]]
+id = "android-native-build"
+name = "Gradle and Android builds"
+group = "rebuild"
+folder = [".cxx"]
+beside = ["build.gradle", "build.gradle.kts"]
+contains = ["Debug", "RelWithDebInfo", "Release", "tools", "cmake"]
+git_ignored = true
+restore = "./gradlew build"
+
+[[rule]]
+id = "gradle-caches"
+name = "Gradle downloads"
+group = "download"
+at.any = ["${GRADLE_USER_HOME:-~/.gradle}/caches"]
+contains = ["modules-2", "jars-*", "build-cache-*", "transforms-*"]
+restore = "Gradle downloads and rebuilds what it needs"
+
+[[rule]]
+id = "gradle-versions"
+name = "Gradle downloads"
+group = "download"
+at.any = ["${GRADLE_USER_HOME:-~/.gradle}/wrapper/dists"]
+each = true
+contains = ["*/gradle-*"]
+restore = "./gradlew downloads the version a project asks for"
+
+[[rule]]
+id = "kotlin-native"
+name = "Kotlin/Native downloads"
+group = "download"
+at.any = ["${KONAN_DATA_DIR:-~/.konan}"]
+contains = ["kotlin-native-prebuilt-*", "dependencies"]
+restore = "Kotlin downloads it again when a build needs it"
+
+[[rule]]
+id = "maven-repository"
+name = "Maven packages"
+group = "look"
+at.any = ["~/.m2/repository"]
+contains = ["org", "com"]
+restore = "Maven downloads most packages again. Ones installed only on this computer are lost"
+
+[[rule]]
+id = "android-emulators"
+name = "Android emulators"
+group = "look"
+at.any = ["${ANDROID_AVD_HOME:-~/.android/avd}"]
+each = true
+contains = ["config.ini"]
+restore = "Android Studio can make a new one, but the apps and data inside are lost"
+
+[[rule]]
+id = "android-system-images"
+name = "Android SDK parts"
+group = "look"
+at.macos = ["${ANDROID_HOME:-~/Library/Android/sdk}/system-images"]
+at.linux = ["${ANDROID_HOME:-~/Android/Sdk}/system-images"]
+at.windows = ["${ANDROID_HOME:-~/AppData/Local/Android/Sdk}/system-images"]
+each = true
+contains = ["*/*/package.xml", "*/*/source.properties"]
+restore = "sdkmanager"
+
+[[rule]]
+id = "android-ndk"
+name = "Android SDK parts"
+group = "look"
+at.macos = ["${ANDROID_HOME:-~/Library/Android/sdk}/ndk"]
+at.linux = ["${ANDROID_HOME:-~/Android/Sdk}/ndk"]
+at.windows = ["${ANDROID_HOME:-~/AppData/Local/Android/Sdk}/ndk"]
+each = true
+contains = ["source.properties"]
+restore = "sdkmanager"

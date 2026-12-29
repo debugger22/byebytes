@@ -1,0 +1,83 @@
+[[rule]]
+id = "xcode-derived-data"
+name = "Xcode DerivedData"
+group = "rebuild"
+at.macos = ["~/Library/Developer/Xcode/DerivedData"]
+each = true
+contains = ["info.plist", "Build", "Index.noindex", "*.pcm", "Session.modulevalidation"]
+restore = "Build the project in Xcode"
+
+[[rule]]
+id = "xcode-device-support"
+name = "Xcode device support"
+group = "download"
+at.macos = [
+  "~/Library/Developer/Xcode/iOS DeviceSupport",
+  "~/Library/Developer/Xcode/watchOS DeviceSupport",
+  "~/Library/Developer/Xcode/tvOS DeviceSupport",
+  "~/Library/Developer/Xcode/visionOS DeviceSupport",
+]
+each = true
+contains = ["Symbols", "Info.plist"]
+restore = "Connect that device again"
+
+[[rule]]
+id = "simulator-caches"
+name = "Simulator caches"
+group = "rebuild"
+at.macos = ["~/Library/Developer/CoreSimulator/Caches"]
+contains = ["dyld"]
+restore = "Start a simulator"
+
+[[rule]]
+id = "simulator-devices"
+name = "Simulators"
+group = "look"
+at.macos = ["~/Library/Developer/CoreSimulator/Devices"]
+each = true
+contains = ["device.plist"]
+restore = "Xcode can make a new simulator, but the apps and data inside are lost"
+
+[[rule]]
+id = "xcode-archives"
+name = "Xcode archives"
+group = "report"
+at.macos = ["~/Library/Developer/Xcode/Archives"]
+restore = "Cannot be made again. Needed to read crash reports from shipped apps"
+
+[[rule]]
+id = "swiftpm-build"
+name = "Swift package builds"
+group = "rebuild"
+folder = [".build"]
+beside = ["Package.swift"]
+contains = ["workspace-state.json", "checkouts", "artifacts", "debug", "release"]
+git_ignored = true
+restore = "swift build"
+
+[[rule]]
+id = "swiftpm-cache"
+name = "Swift package downloads"
+group = "download"
+at.macos = ["~/Library/Caches/org.swift.swiftpm"]
+contains = ["repositories", "manifests", "artifacts"]
+restore = "Swift downloads packages again when a build needs them"
+
+[[rule]]
+id = "cocoapods"
+name = "CocoaPods"
+group = "download"
+folder = ["Pods"]
+beside = ["Podfile"]
+contains = ["Manifest.lock", "Pods.xcodeproj"]
+git_ignored = true
+pinned_by = ["Podfile.lock"]
+restore = "pod install"
+
+[[rule]]
+id = "cocoapods-cache"
+name = "CocoaPods"
+group = "download"
+at.macos = ["~/Library/Caches/CocoaPods"]
+contains = ["Pods"]
+restore = "CocoaPods downloads pods again when needed"

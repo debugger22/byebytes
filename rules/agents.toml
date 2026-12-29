@@ -1,0 +1,15 @@
+# Worktrees are not here: they need more than a rule can say, so the app checks them itself.
+
+[[rule]]
+id = "claude-code-history"
+name = "AI chat histories"
+group = "report"
+at.any = ["~/.claude/projects"]
+restore = "Cannot be made again"
+
+[[rule]]
+id = "codex-history"
+name = "AI chat histories"
+group = "report"
+at.any = ["${CODEX_HOME:-~/.codex}/sessions"]
+restore = "Cannot be made again"

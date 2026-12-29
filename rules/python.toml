@@ -1,0 +1,56 @@
+[[rule]]
+id = "python-venv"
+name = "Python environments"
+group = "download"
+folder = [".venv", "venv", "env"]
+beside = ["pyproject.toml", "requirements*.txt", "setup.py", "setup.cfg", "Pipfile", "uv.lock", "poetry.lock"]
+contains = ["pyvenv.cfg"]
+git_ignored = true
+pinned_by = ["uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock", "requirements*.txt"]
+restore = "Create the environment again and install the project's packages"
+
+[[rule]]
+id = "python-tool-caches"
+name = "Python tool caches"
+group = "rebuild"
+folder = [".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".nox"]
+contains = ["CACHEDIR.TAG", ".gitignore"]
+git_ignored = true
+restore = "The tool makes it again on its next run"
+
+[[rule]]
+id = "pip-cache"
+name = "Python package caches"
+group = "download"
+at.macos = ["~/Library/Caches/pip"]
+at.linux = ["~/.cache/pip"]
+at.windows = ["${LOCALAPPDATA}/pip/Cache"]
+contains = ["http-v2", "http", "wheels", "selfcheck"]
+restore = "pip downloads packages again when needed"
+
+[[rule]]
+id = "uv-cache"
+name = "Python package caches"
+group = "download"
+at.macos = ["${UV_CACHE_DIR:-~/.cache/uv}"]
+at.linux = ["${UV_CACHE_DIR:-~/.cache/uv}"]
+at.windows = ["${LOCALAPPDATA}/uv/cache"]
+contains = ["CACHEDIR.TAG"]
+restore = "uv downloads packages again when needed"
+
+[[rule]]
+id = "huggingface-models"
+name = "AI models"
+group = "look"
+at.any = ["${HF_HOME:-~/.cache/huggingface}/hub"]
+each = true
+contains = ["snapshots", "blobs"]
+restore = "Downloads again, unless the model needs approved access"
+
+[[rule]]
+id = "ollama-models"
+name = "AI models"
+group = "look"
+at.any = ["${OLLAMA_MODELS:-~/.ollama/models}"]
+contains = ["manifests"]
+restore = "ollama pull. Models you made yourself are lost"

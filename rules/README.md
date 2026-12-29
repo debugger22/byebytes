@@ -1,0 +1,24 @@
+# Rules
+
+Each file describes what one stack leaves behind and how to be sure of it. A rule is data: it can never run anything.
+
+```toml
+[[rule]]
+id = "rust-target"                 # short and permanent
+name = "Rust target folders"       # what people see
+group = "rebuild"                  # rebuild, download, look or report
+folder = ["target"]                # folder names inside projects, or use `at` for fixed places
+beside = ["Cargo.toml"]            # evidence: one of these sits beside it
+contains = ["CACHEDIR.TAG"]        # evidence: one of these is inside it
+git_ignored = true                 # evidence: Git ignores it and tracks nothing in it
+restore = "cargo build"            # shown to people, never run
+```
+
+- **At least two kinds of evidence.** A folder's name does not count. The app refuses a rule without them.
+- **All evidence that can be checked must pass.** The only exception is `git_ignored` outside a Git repo, where the other evidence has to be enough.
+- **`pinned_by`** lists lockfiles. Without one, versions could change, so the item moves to "look".
+- **`report`** means the size is shown and nothing is ever removed.
+
+## Tests
+
+Every rule needs a case in [`tests/`](tests) that it must find, and a look-alike that it must leave alone. `cargo test` fails if either is missing.
