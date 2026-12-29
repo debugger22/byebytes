@@ -1,0 +1,347 @@
+//! Finds what could be cleaned, says why, and measures it. Nothing in this crate changes a file.
+
+mod docker;
+mod evidence;
+mod git;
+mod measure;
+mod walk;
+mod worktree;
+
+use bb_rules::{Group, Rule, RuleSet, Setting};
+use serde::{Serialize, Serializer};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, Instant},
+};
+
+pub use docker::DockerItem;
+pub use worktree::{Reason, Worktree};
+
+/// Space on the disk, in bytes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct Size {
+    pub files: u64,
+    /// What it takes up.
+    pub used: u64,
+    /// What removing it gives back. Smaller when files are shared with something that stays.
+    pub frees: u64,
+    /// When something in it last changed, in seconds since 1970.
+    pub changed: Option<u64>,
+    /// Files and folders that could not be read, so the real size is larger.
+    pub unreadable: u64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Item {
+    pub rule: String,
+    pub name: String,
+    pub group: Group,
+    #[serde(serialize_with = "lossy")]
+    pub path: PathBuf,
+    pub size: Size,
+    /// Why Byebytes is sure what this is.
+    pub evidence: Vec<String>,
+    /// Anything to know before removing it.
+    pub notes: Vec<String>,
+    pub restore: String,
+}
+
+/// Something that looked like a match but was left out.
+#[derive(Clone, Debug, Serialize)]
+pub struct LeftAlone {
+    #[serde(serialize_with = "lossy")]
+    pub path: PathBuf,
+    pub looked_like: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Report {
+    pub items: Vec<Item>,
+    pub worktrees: Vec<Worktree>,
+    pub docker: Vec<DockerItem>,
+    /// Docker is running but did not answer in time.
+    pub docker_silent: bool,
+    pub left_alone: Vec<LeftAlone>,
+    pub folders_looked_at: u64,
+    pub folders_unreadable: u64,
+    #[serde(serialize_with = "seconds")]
+    pub took: Duration,
+}
+
+/// Counts that go up while a scan runs, for showing progress.
+#[derive(Debug, Default)]
+pub struct Progress {
+    pub folders: AtomicU64,
+    pub files: AtomicU64,
+}
+
+/// One rule's answer about one folder.
+#[derive(Clone, Debug, Serialize)]
+pub struct Verdict {
+    pub rule: String,
+    pub name: String,
+    pub matches: bool,
+    pub passed: Vec<String>,
+    pub failed: Vec<String>,
+}
+
+pub(crate) fn lossy<S: Serializer>(path: &Path, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&path.to_string_lossy())
+}
+
+fn seconds<S: Serializer>(d: &Duration, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_f64(d.as_secs_f64())
+}
+
+/// A folder that passed every check except Git's.
+pub(crate) struct Candidate {
+    pub path: PathBuf,
+    pub rule: usize,
+    pub evidence: Vec<String>,
+    pub repo: Option<PathBuf>,
+}
+
+pub struct Scanner<'a> {
+    rules: &'a RuleSet,
+    home: PathBuf,
+    system: &'a str,
+    var: &'a (dyn Fn(&str) -> Option<String> + Sync),
+    use_docker: bool,
+}
+
+impl<'a> Scanner<'a> {
+    /// `var` looks up an environment variable, and `system` is `macos`, `linux` or `windows`.
+    pub fn new(rules: &'a RuleSet, home: &Path, system: &'a str, var: &'a (dyn Fn(&str) -> Option<String> + Sync)) -> Self {
+        Self { rules, home: real_path(home).unwrap_or_else(|| home.to_owned()), system, var, use_docker: true }
+    }
+
+    pub fn without_docker(mut self) -> Self {
+        self.use_docker = false;
+        self
+    }
+
+    pub fn scan(&self, roots: &[PathBuf], progress: &Progress) -> Report {
+        let start = Instant::now();
+        let mut report = Report::default();
+        // Docker can be slow to answer, or never answer, so nothing else waits for it.
+        let docker = self.use_docker.then(|| std::thread::spawn(docker::items));
+        let walked = self.walk_all(roots, progress);
+        report.folders_unreadable = walked.unreadable;
+
+        let mut items = self.check_git(walked.candidates, &mut report.left_alone);
+        items.extend(self.fixed_places());
+        items.retain(|i| !bb_rules::off_limits(&i.path, &self.home));
+        // Something inside a match is already counted with it.
+        items.sort_by(|a, b| a.path.cmp(&b.path));
+        let paths: HashSet<PathBuf> = items.iter().map(|i| i.path.clone()).collect();
+        items.retain(|i| !i.path.ancestors().skip(1).any(|a| paths.contains(a)));
+        items.dedup_by(|a, b| a.path == b.path);
+
+        let paths: HashSet<PathBuf> = items.iter().map(|i| i.path.clone()).collect();
+        report.worktrees = worktree::inspect(&walked.repos, &paths);
+
+        let mut targets: Vec<&Path> = items.iter().map(|i| i.path.as_path()).collect();
+        targets.extend(report.worktrees.iter().filter(|w| !w.missing).map(|w| w.path.as_path()));
+        let measured = measure::all(&targets, progress);
+        let mut measured = measured.into_iter();
+        for (item, m) in items.iter_mut().zip(measured.by_ref()) {
+            item.size = m.size;
+            let rule = self.rules.rules().iter().find(|r| r.id == item.rule);
+            if m.has_repo && item.group != Group::Report && rule.is_some_and(|r| !r.repos_inside && !r.folder.is_empty()) {
+                item.group = Group::Look;
+                item.notes.push("There is a Git repo inside it, which may hold work".into());
+            }
+        }
+        for (tree, m) in report.worktrees.iter_mut().filter(|w| !w.missing).zip(measured) {
+            tree.size = m.size;
+        }
+        items.sort_by(|a, b| b.size.frees.cmp(&a.size.frees).then_with(|| a.path.cmp(&b.path)));
+        report.worktrees.sort_by(|a, b| b.size.frees.cmp(&a.size.frees).then_with(|| a.path.cmp(&b.path)));
+        report.left_alone.sort_by(|a, b| a.path.cmp(&b.path));
+        report.items = items;
+        match docker.map(|d| d.join()) {
+            Some(Ok(docker::Answer::Items(found))) => report.docker = found,
+            Some(Ok(docker::Answer::Silent) | Err(_)) => report.docker_silent = true,
+            Some(Ok(docker::Answer::NotRunning)) | None => {}
+        }
+        report.folders_looked_at = progress.folders.load(Ordering::Relaxed);
+        report.took = start.elapsed();
+        report
+    }
+
+    /// Walk the roots, then any worktrees that live somewhere else.
+    fn walk_all(&self, roots: &[PathBuf], progress: &Progress) -> walk::Walked {
+        let mut roots: Vec<PathBuf> = roots.iter().filter_map(|r| real_path(r)).collect();
+        roots.sort();
+        roots.dedup();
+        let all = roots.clone();
+        roots.retain(|r| !all.iter().any(|other| r != other && r.starts_with(other)));
+        let mut walked = walk::walk(self.rules, &self.home, &roots, progress);
+        let elsewhere: Vec<PathBuf> = walked
+            .repos
+            .iter()
+            .flat_map(|repo| worktree::folders(repo))
+            .filter_map(|p| real_path(&p))
+            .filter(|p| !roots.iter().any(|r| p.starts_with(r)) && !bb_rules::off_limits(p, &self.home))
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        if !elsewhere.is_empty() {
+            let more = walk::walk(self.rules, &self.home, &elsewhere, progress);
+            walked.candidates.extend(more.candidates);
+            walked.repos.extend(more.repos);
+            walked.unreadable += more.unreadable;
+        }
+        walked
+    }
+
+    /// Ask Git about every candidate, one repo at a time, and turn the ones that pass into items.
+    fn check_git(&self, candidates: Vec<Candidate>, left_alone: &mut Vec<LeftAlone>) -> Vec<Item> {
+        use rayon::prelude::*;
+        let mut by_repo: BTreeMap<Option<PathBuf>, Vec<Candidate>> = BTreeMap::new();
+        for c in candidates {
+            by_repo.entry(c.repo.clone()).or_default().push(c);
+        }
+        let answers: Vec<_> = by_repo
+            .into_par_iter()
+            .flat_map_iter(|(repo, list)| {
+                let paths: Vec<&Path> = list.iter().map(|c| c.path.as_path()).collect();
+                let ignored = repo.as_deref().map(|r| git::ignored(r, &paths));
+                list.into_iter()
+                    .enumerate()
+                    .map(|(i, c)| {
+                        let answer = ignored.as_ref().map(|all| all.get(i).cloned().unwrap_or(git::Ignored::Unknown));
+                        (c, answer)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let mut items = vec![];
+        for (mut c, answer) in answers {
+            let Some(rule) = self.rules.rules().get(c.rule) else { continue };
+            let problem = match answer {
+                _ if !rule.git_ignored => None,
+                Some(git::Ignored::Yes) => {
+                    c.evidence.push("Git ignores it and tracks nothing in it".into());
+                    None
+                }
+                Some(git::Ignored::No) => Some("Git does not ignore it"),
+                Some(git::Ignored::HoldsFiles) => Some("Git tracks files in it, or would"),
+                Some(git::Ignored::Unknown) => Some("Git could not say whether it is ignored"),
+                None => None,
+            };
+            let problem = problem.or((c.evidence.len() < 2).then_some("It is not in a Git repo, so there is not enough to be sure"));
+            if let Some(reason) = problem {
+                left_alone.push(LeftAlone { path: c.path, looked_like: rule.name.clone(), reason: reason.into() });
+                continue;
+            }
+            items.push(self.item(rule, c.path, c.evidence, c.repo.as_deref()));
+        }
+        items
+    }
+
+    fn item(&self, rule: &Rule, path: PathBuf, evidence: Vec<String>, repo: Option<&Path>) -> Item {
+        let mut group = rule.group;
+        let mut notes = vec![];
+        if !rule.pinned_by.is_empty() && !evidence::is_pinned(&path, repo, &rule.pinned_by) {
+            group = group.max(Group::Look);
+            notes.push("No lockfile, so you could get different versions back".into());
+        }
+        Item { rule: rule.id.clone(), name: rule.name.clone(), group, path, size: Size::default(), evidence, notes, restore: rule.restore.clone() }
+    }
+
+    fn places(&self, rule: &Rule) -> Vec<PathBuf> {
+        let mut places: Vec<PathBuf> = rule.places(self.system).filter_map(|p| bb_rules::expand(p, &self.home, self.var)).collect();
+        if rule.setting == Some(Setting::CargoTargetDir) {
+            places.extend(self.cargo_target_dir());
+        }
+        if rule.each {
+            places = places.iter().filter(|p| is_real_folder(p)).filter_map(|p| fs::read_dir(p).ok()).flat_map(|d| d.flatten()).map(|e| e.path()).collect();
+        }
+        places.into_iter().filter(|p| is_real_folder(p)).filter_map(|p| real_path(&p)).collect()
+    }
+
+    fn fixed_places(&self) -> Vec<Item> {
+        let mut items = vec![];
+        for rule in self.rules.rules().iter().filter(|r| r.folder.is_empty()) {
+            for path in self.places(rule) {
+                let mut found = vec!["It is where the tool keeps it".to_owned()];
+                match evidence::contains(&path, &rule.contains) {
+                    Some(name) => found.push(format!("It contains {name}")),
+                    None if rule.contains.is_empty() => {}
+                    None => continue,
+                }
+                items.push(self.item(rule, path, found, None));
+            }
+        }
+        items
+    }
+
+    /// Where Cargo is told to build, from the environment or its own settings file.
+    fn cargo_target_dir(&self) -> Option<PathBuf> {
+        let set = ["CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR"].iter().find_map(|v| (self.var)(v)).map(PathBuf::from);
+        let from_file = || {
+            let folder = (self.var)("CARGO_HOME").map(PathBuf::from).unwrap_or_else(|| self.home.join(".cargo"));
+            let text = ["config.toml", "config"].iter().find_map(|f| fs::read_to_string(folder.join(f)).ok())?;
+            let settings: toml::Table = text.parse().ok()?;
+            let dir = settings.get("build")?.get("target-dir")?.as_str()?;
+            // Cargo reads this path from the folder that holds `.cargo`.
+            Some(folder.parent()?.join(dir))
+        };
+        set.or_else(from_file).filter(|p| p.is_absolute())
+    }
+
+    /// What every rule with a matching name or place says about one folder, and why.
+    pub fn explain(&self, path: &Path) -> Vec<Verdict> {
+        let Some(path) = real_path(path) else { return vec![] };
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        let repo = path.parent().and_then(|p| p.ancestors().find(|a| a.join(".git").exists()));
+        let ignored = repo.map(|r| git::ignored(r, &[&path]).pop().unwrap_or(git::Ignored::Unknown));
+        let blocked = bb_rules::off_limits(&path, &self.home);
+        let mut verdicts = vec![];
+        for rule in self.rules.rules() {
+            let by_name = rule.folder.iter().any(|f| f == name);
+            if !by_name && !self.places(rule).contains(&path) {
+                continue;
+            }
+            let (mut passed, mut failed) = evidence::check(rule, &path);
+            if !by_name {
+                passed.push("It is where the tool keeps it".into());
+            }
+            match &ignored {
+                _ if !rule.git_ignored => {}
+                Some(git::Ignored::Yes) => passed.push("Git ignores it and tracks nothing in it".into()),
+                Some(_) => failed.push("Git does not ignore it, or tracks files in it".into()),
+                None => {}
+            }
+            if blocked {
+                failed.push("This place is off limits to every rule".into());
+            }
+            let enough = passed.len() >= 2 || rule.group == Group::Report;
+            if !enough && failed.is_empty() {
+                failed.push("It is not in a Git repo, so there is not enough to be sure".into());
+            }
+            verdicts.push(Verdict { rule: rule.id.clone(), name: rule.name.clone(), matches: enough && failed.is_empty(), passed, failed });
+        }
+        verdicts
+    }
+}
+
+/// A folder itself, not a link to one.
+fn is_real_folder(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && !bb_platform::is_placeholder(&m))
+}
+
+/// The path with every link resolved, in the form people type it.
+pub fn real_path(path: &Path) -> Option<PathBuf> {
+    let real = fs::canonicalize(path).ok()?;
+    #[cfg(windows)]
+    if let Some(text) = real.to_str().and_then(|t| t.strip_prefix(r"\\?\")).filter(|t| t.as_bytes().get(1) == Some(&b':')) {
+        return Some(PathBuf::from(text));
+    }
+    Some(real)
+}

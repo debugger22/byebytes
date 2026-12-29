@@ -1,0 +1,130 @@
+//! Questions for Git. Every one is read-only, and any failure means "not sure".
+
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    sync::OnceLock,
+    time::Duration,
+};
+
+const LIMIT: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Ignored {
+    Yes,
+    No,
+    /// Ignored, but Git tracks something in it or would offer to add it.
+    HoldsFiles,
+    Unknown,
+}
+
+/// Where Git is. On a Mac without developer tools, `/usr/bin/git` is a stub that opens an install
+/// window, so it must not be started.
+fn program() -> Option<&'static Path> {
+    static GIT: OnceLock<Option<PathBuf>> = OnceLock::new();
+    GIT.get_or_init(|| {
+        let name = if cfg!(windows) { "git.exe" } else { "git" };
+        let found = std::env::split_paths(&std::env::var_os("PATH")?).filter(|p| p.is_absolute()).map(|p| p.join(name)).find(|p| p.is_file())?;
+        let stub = cfg!(target_os = "macos") && found == Path::new("/usr/bin/git");
+        let has_tools = || ["/Library/Developer/CommandLineTools/usr/bin/git", "/var/db/xcode_select_link"].iter().any(|p| Path::new(p).exists());
+        (!stub || has_tools()).then_some(found)
+    })
+    .as_deref()
+}
+
+/// Run Git without letting the repo's own settings start programs, write files or use the network.
+pub fn run(repo: &Path, args: &[&str], paths: &[&Path], input: Option<Vec<u8>>) -> Option<(i32, Vec<u8>)> {
+    let mut command = Command::new(program()?);
+    for name in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_PREFIX",
+        "GIT_NAMESPACE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_LITERAL_PATHSPECS",
+        "GIT_GLOB_PATHSPECS",
+    ] {
+        command.env_remove(name);
+    }
+    command
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("LC_ALL", "C")
+        .args(["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "core.quotePath=false"])
+        .arg("-C")
+        .arg(repo)
+        .args(args);
+    if !paths.is_empty() {
+        // Take names as they are, so a folder called `[id]` is not read as a pattern.
+        command.env("GIT_LITERAL_PATHSPECS", "1").arg("--").args(paths);
+    }
+    bb_platform::run(&mut command, input, LIMIT)
+}
+
+/// A path the way Git writes it: from the repo's folder, with forward slashes.
+fn git_name(repo: &Path, path: &Path) -> Option<Vec<u8>> {
+    let inside = path.strip_prefix(repo).ok()?;
+    #[cfg(unix)]
+    return Some(std::os::unix::ffi::OsStrExt::as_bytes(inside.as_os_str()).to_vec());
+    #[cfg(not(unix))]
+    Some(inside.to_str()?.replace('\\', "/").into_bytes())
+}
+
+/// A path from Git's output, relative to the repo.
+pub fn from_git(name: &[u8]) -> PathBuf {
+    #[cfg(unix)]
+    return PathBuf::from(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(name));
+    #[cfg(not(unix))]
+    PathBuf::from(String::from_utf8_lossy(name).into_owned())
+}
+
+/// For each folder, whether Git ignores it and has no interest in anything inside.
+pub fn ignored(repo: &Path, folders: &[&Path]) -> Vec<Ignored> {
+    let names: Vec<Option<Vec<u8>>> = folders.iter().map(|p| git_name(repo, p).filter(|n| !n.is_empty())).collect();
+    // Ask about a made-up file inside. Tools such as pytest and uv ignore a folder's contents from
+    // within, which Git does not report for the folder itself.
+    let probe = |name: &[u8]| [name, b"/byebytes-probe"].concat();
+    let known: Vec<&Vec<u8>> = names.iter().flatten().collect();
+    let input: Vec<u8> = known.iter().flat_map(|n| [probe(n), vec![0]].concat()).collect();
+    if known.is_empty() {
+        return vec![Ignored::Unknown; folders.len()];
+    }
+    let hits: Vec<Vec<u8>> = match run(repo, &["check-ignore", "-z", "--stdin"], &[], Some(input)) {
+        Some((0 | 1, out)) => out.split(|b| *b == 0).map(<[u8]>::to_vec).collect(),
+        // One path Git dislikes fails the whole list, so ask about each by itself.
+        _ if folders.len() > 1 => return folders.iter().map(|f| ignored(repo, &[f]).pop().unwrap_or(Ignored::Unknown)).collect(),
+        _ => return vec![Ignored::Unknown; folders.len()],
+    };
+    let mut answers: Vec<Ignored> = names
+        .iter()
+        .map(|n| match n {
+            Some(n) if hits.contains(&probe(n)) => Ignored::Yes,
+            Some(_) => Ignored::No,
+            None => Ignored::Unknown,
+        })
+        .collect();
+
+    // Now see whether Git tracks anything in the ignored ones, or would list it as new.
+    let ask: Vec<(usize, &Path)> = answers.iter().zip(folders).enumerate().filter(|(_, (a, _))| **a == Ignored::Yes).map(|(i, (_, f))| (i, *f)).collect();
+    for part in ask.chunks(100) {
+        let paths: Vec<PathBuf> = part.iter().filter_map(|(_, p)| p.strip_prefix(repo).ok()).map(Path::to_path_buf).collect();
+        let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        let listed = run(repo, &["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--directory", "--no-empty-directory"], &paths, None);
+        for (i, folder) in part {
+            let Some(answer) = answers.get_mut(*i) else { continue };
+            match &listed {
+                Some((0, out)) => {
+                    let interested = out.split(|b| *b == 0).filter(|n| !n.is_empty()).any(|n| repo.join(from_git(n)).starts_with(folder));
+                    if interested {
+                        *answer = Ignored::HoldsFiles;
+                    }
+                }
+                _ => *answer = Ignored::Unknown,
+            }
+        }
+    }
+    answers
+}
