@@ -64,8 +64,7 @@ pub fn only_one(data: &Path) -> Result<Option<fs::File>, String> {
 impl Worker {
     pub fn new(home: &Path, data: &Path, window: Option<Window>, send: Sender<Event>) -> Result<Self, String> {
         let store = Store::open(&data.join("history.db")).map_err(|e| e.to_string())?;
-        let own = std::env::current_exe().map_err(|e| e.to_string())?;
-        let program = own.with_file_name(if cfg!(windows) { "byebytes.exe" } else { "byebytes" });
+        let program = bb_platform::program("byebytes").map_err(|e| e.to_string())?;
         Ok(Self { store, home: home.into(), data: data.into(), program, window, send, running: None, sure: (0, vec![]), sample: (0, 0) })
     }
 

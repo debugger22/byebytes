@@ -69,11 +69,11 @@ jobs:
     strategy:
       matrix:
         include:
-          # Static builds, so they run on any Linux.
-          - { name: linux-x64, os: ubuntu-24.04, target: x86_64-unknown-linux-musl }
-          - { name: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
-          - { name: windows-x64, os: windows-2025, target: x86_64-pc-windows-msvc }
-          - { name: windows-arm64, os: windows-11-arm, target: aarch64-pc-windows-msvc }
+          # The oldest Linux at GitHub, because the window runs on this one or newer.
+          - { name: linux-x64, os: ubuntu-22.04, target: x86_64-unknown-linux-musl, window: x86_64-unknown-linux-gnu }
+          - { name: linux-arm64, os: ubuntu-22.04-arm, target: aarch64-unknown-linux-musl, window: aarch64-unknown-linux-gnu }
+          - { name: windows-x64, os: windows-2025, target: x86_64-pc-windows-msvc, window: x86_64-pc-windows-msvc }
+          - { name: windows-arm64, os: windows-11-arm, target: aarch64-pc-windows-msvc, window: aarch64-pc-windows-msvc }
     defaults:
       run:
         shell: bash
@@ -83,22 +83,38 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup target add ${{ matrix.target }}
-      - run: cargo build --release --locked --package byebytes --package byebytes-agent --target ${{ matrix.target }}
+      - name: Install what the window is built with
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy musl-tools pkg-config libfontconfig-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev \
+            xvfb mesa-vulkan-drivers
+      - name: Build
         env:
           # Windows: no separate C++ runtime to install.
           RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
+        run: |
+          rustup target add ${{ matrix.target }} ${{ matrix.window }}
+          # On Linux these two are static, so they run on any Linux, also without a desktop.
+          cargo build --release --locked --package byebytes --package byebytes-agent --target ${{ matrix.target }}
+          # The window needs the graphics drivers of the system, so it can not be static.
+          cargo build --release --locked --package byebytes-app --target ${{ matrix.window }}
       - name: Pack
         run: |
           mkdir "$FILE"
           cp LICENSE README.md "$FILE"
           if [ "$RUNNER_OS" = Windows ]; then
-            cp target/${{ matrix.target }}/release/byebytes{,-agent}.exe "$FILE"
+            cp target/${{ matrix.target }}/release/byebytes{,-agent}.exe target/${{ matrix.window }}/release/byebytes-app.exe "$FILE"
             "$FILE/byebytes.exe" --version
+            packaging/open-window.sh "$FILE/byebytes-app.exe"
             7z a "$FILE.zip" "$FILE"
           else
-            cp target/${{ matrix.target }}/release/byebytes{,-agent} "$FILE"
+            cp target/${{ matrix.target }}/release/byebytes{,-agent} target/${{ matrix.window }}/release/byebytes-app "$FILE"
+            install -D -m 644 packaging/linux/dev.byebytes.app.desktop -t "$FILE/share/applications"
+            install -D -m 644 assets/icons/byebytes.svg "$FILE/share/icons/hicolor/scalable/apps/dev.byebytes.app.svg"
+            install -D -m 644 assets/icons/byebytes.png "$FILE/share/icons/hicolor/256x256/apps/dev.byebytes.app.png"
             "$FILE/byebytes" --version
+            xvfb-run -a packaging/open-window.sh "$FILE/byebytes-app"
             tar czf "$FILE.tar.gz" "$FILE"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -115,7 +131,7 @@ jobs:
     needs: version
     # An Intel machine, because GitHub often has no Apple silicon ones free. It builds for both.
     runs-on: macos-15-intel
-    timeout-minutes: 45
+    timeout-minutes: 75
     # The signing secrets live here. Only version tags can reach them.
     environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
     env:
@@ -124,19 +140,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build one program for both kinds of Mac
+      - name: Build for both kinds of Mac
         env:
           MACOSX_DEPLOYMENT_TARGET: "12.0"
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          cargo build --release --locked --package byebytes --package byebytes-agent --target aarch64-apple-darwin --target x86_64-apple-darwin
-          mkdir "$FILE"
+          cargo build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin
+          mkdir both "$FILE"
           cp LICENSE README.md "$FILE"
-          for program in byebytes byebytes-agent; do
-            lipo -create -output "$FILE/$program" target/{aarch64,x86_64}-apple-darwin/release/$program
-            lipo "$FILE/$program" -verify_arch arm64 x86_64
+          for program in byebytes byebytes-agent byebytes-app; do
+            lipo -create -output "both/$program" target/{aarch64,x86_64}-apple-darwin/release/$program
+            lipo "both/$program" -verify_arch arm64 x86_64
           done
-          "$FILE/byebytes" --version
+          packaging/macos/bundle.sh both "$FILE"
+          "$FILE/Byebytes.app/Contents/MacOS/byebytes" --version
+          packaging/open-window.sh "$FILE/Byebytes.app/Contents/MacOS/byebytes-app"
       - name: Sign
         if: github.ref_type == 'tag'
         env:
@@ -162,11 +180,7 @@ jobs:
             echo "::error::The certificate is not a Developer ID Application certificate"
             exit 1
           fi
-          codesign --force --options runtime --timestamp --identifier dev.byebytes.cli --sign "$identity" "$FILE/byebytes"
-          codesign --force --options runtime --timestamp --identifier dev.byebytes.agent --sign "$identity" "$FILE/byebytes-agent"
-          codesign --verify --strict --verbose=2 "$FILE/byebytes" "$FILE/byebytes-agent"
-      - name: Pack
-        run: ditto -c -k --keepParent "$FILE" "$FILE.zip"
+          packaging/macos/bundle.sh both "$FILE" "$identity"
       - name: Have Apple check it
         if: github.ref_type == 'tag'
         env:
@@ -176,9 +190,15 @@ jobs:
         run: |
           key="$RUNNER_TEMP/key.p8"
           echo "$API_KEY" > "$key"
-          xcrun notarytool submit "$FILE.zip" --key "$key" --key-id "$API_KEY_ID" --issuer "$API_ISSUER" --wait --timeout 30m --output-format json | tee result.json
+          ditto -c -k --keepParent "$FILE" for-apple.zip
+          xcrun notarytool submit for-apple.zip --key "$key" --key-id "$API_KEY_ID" --issuer "$API_ISSUER" --wait --timeout 30m --output-format json | tee result.json
           rm "$key"
           [ "$(jq -r .status result.json)" = Accepted ]
+          # So that it opens without asking Apple over the internet.
+          xcrun stapler staple "$FILE/Byebytes.app"
+          spctl --assess --type execute --verbose "$FILE/Byebytes.app"
+      - name: Pack
+        run: ditto -c -k --keepParent "$FILE" "$FILE.zip"
       - name: Remove the signing key
         if: always() && github.ref_type == 'tag'
         run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true

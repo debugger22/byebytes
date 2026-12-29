@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<!-- Full icon, 64 px and up. Square on purpose: each system cuts its own corners. -->
+<defs><linearGradient id="bg" x1="0" y1="1024" x2="1024" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#120F48"/><stop offset=".5" stop-color="#250C46"/><stop offset="1" stop-color="#520A44"/></linearGradient>
+<linearGradient id="hot" x1="530" y1="150" x2="820" y2="480" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FF9F4B"/><stop offset=".5" stop-color="#FF5F6C"/><stop offset="1" stop-color="#FF2391"/></linearGradient>
+<linearGradient id="stay" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FAF8FF"/><stop offset=".7" stop-color="#ECE7FF"/><stop offset="1" stop-color="#DDD5FA"/></linearGradient>
+<filter id="lift" x="420" y="60" width="560" height="560" filterUnits="userSpaceOnUse"><feGaussianBlur stdDeviation="20"/></filter><clipPath id="tile"><rect x="41" y="41" width="942" height="942" rx="212"/></clipPath></defs>
+<g clip-path="url(#tile)"><g transform="translate(41 41) scale(.91992)">
+<rect width="1024" height="1024" fill="url(#bg)"/>
+<g fill="url(#stay)"><rect x="162" y="242" width="304" height="304" rx="78"/><rect x="162" y="574" width="304" height="304" rx="78"/><rect x="494" y="574" width="304" height="304" rx="78"/></g>
+<rect x="501" y="142" width="340" height="340" rx="86" transform="translate(0 20) rotate(-12 671 312)" fill="#08041F" opacity=".5" filter="url(#lift)"/>
+<path d="M 780 322 C 846 300 878 256 885 206" fill="none" stroke="url(#hot)" stroke-width="58" stroke-linecap="round"/>
+<rect x="501" y="142" width="340" height="340" rx="86" transform="rotate(-12 671 312)" fill="url(#hot)"/>
+<g transform="rotate(-12 671 312)" fill="#1F0B2E"><ellipse cx="640" cy="272" rx="22" ry="33"/><ellipse cx="742" cy="272" rx="22" ry="33"/></g>
+</g></g>
+</svg>

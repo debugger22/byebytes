@@ -68,10 +68,9 @@ impl Env {
         let var = |name: &str| std::env::var(name).ok();
         // Tests set this, so they never touch a real history.
         let test = if cfg!(debug_assertions) { var("BYEBYTES_DATA").map(PathBuf::from) } else { None };
-        let own = std::env::current_exe().map_err(|e| e.to_string())?;
         Ok(Self {
             data: test.unwrap_or_else(|| bb_engine::data_folder(&home, &var)),
-            program: Program { path: own.with_file_name(format!("byebytes{}", std::env::consts::EXE_SUFFIX)), vars: vec![] },
+            program: Program { path: bb_platform::program("byebytes").map_err(|e| e.to_string())?, vars: vec![] },
             rules: Arc::new(RuleSet::built_in().map_err(|e| e.to_string())?),
             home,
         })

@@ -367,8 +367,7 @@ pub fn agent(home: &Path, what: Switch) -> Result<String, String> {
     use crate::startup;
     match what {
         Switch::On => {
-            let own = std::env::current_exe().map_err(|e| e.to_string())?;
-            let program = own.with_file_name(if cfg!(windows) { "byebytes-agent.exe" } else { "byebytes-agent" });
+            let program = bb_platform::program("byebytes-agent").map_err(|e| e.to_string())?;
             if !program.is_file() {
                 return Err(format!("{} is missing", program.display()));
             }

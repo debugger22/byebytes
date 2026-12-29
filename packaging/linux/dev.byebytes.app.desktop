@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Name=Byebytes
+GenericName=Disk Cleaner
+Comment=Get back the disk space your tools are holding on to
+Exec=byebytes-app
+Icon=dev.byebytes.app
+Categories=Development;System;
+Keywords=disk;space;clean;cache;target;node_modules;worktree;
+StartupNotify=true
+StartupWMClass=dev.byebytes.app
+Actions=schedule;stats;
+
+[Desktop Action schedule]
+Name=Schedule
+Exec=byebytes-app schedule
+
+[Desktop Action stats]
+Name=Stats
+Exec=byebytes-app stats

@@ -11,8 +11,7 @@ pub struct Window {
 impl Window {
     /// `None` where only the command line programs are installed.
     pub fn find() -> Option<Self> {
-        let name = if cfg!(windows) { "byebytes-app.exe" } else { "byebytes-app" };
-        let program = std::env::current_exe().ok()?.with_file_name(name);
+        let program = bb_platform::program("byebytes-app").ok()?;
         program.is_file().then_some(Self { program })
     }
 

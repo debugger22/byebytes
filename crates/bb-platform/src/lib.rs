@@ -4,6 +4,27 @@
 
 mod machine;
 
+/// Where another of the Byebytes programs is, such as `byebytes-agent`.
+pub fn program(name: &str) -> io::Result<PathBuf> {
+    let own = std::env::current_exe()?;
+    // A Mac does not follow links by itself, and `byebytes` is often started through one.
+    let own = if cfg!(target_os = "macos") { own.canonicalize().unwrap_or(own) } else { own };
+    Ok(find_program(&own, name))
+}
+
+/// They are all in one folder. Only in the Mac app, the agent has an app of its own inside the big
+/// one, because macOS shows notifications only for apps.
+fn find_program(own: &Path, name: &str) -> PathBuf {
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    let beside = own.with_file_name(&file);
+    if beside.is_file() {
+        return beside;
+    }
+    let contents = own.ancestors().filter(|a| a.file_name().is_some_and(|n| n == "Contents"));
+    let mut places = contents.flat_map(|c| [c.join("MacOS").join(&file), c.join("Helpers/Byebytes Agent.app/Contents/MacOS").join(&file)]);
+    places.find(|p| p.is_file()).unwrap_or(beside)
+}
+
 pub use machine::{Machine, go_background, less_motion, wait_for_disk_signal};
 
 use std::{
@@ -587,6 +608,29 @@ pub fn run(command: &mut Command, input: Option<Vec<u8>>, limit: Duration) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_programs_find_each_other() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = |name: &str| format!("{name}{}", std::env::consts::EXE_SUFFIX);
+        let make = |folder: &str, name: &str| {
+            let path = temp.path().join(folder).join(file(name));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "").unwrap();
+            path
+        };
+        let (flat, flat_agent) = (make("bin", "byebytes"), make("bin", "byebytes-agent"));
+        assert_eq!(find_program(&flat, "byebytes-agent"), flat_agent);
+        // One that is missing is said to be beside the others, for the error message.
+        assert_eq!(find_program(&flat, "byebytes-app"), flat.with_file_name(file("byebytes-app")));
+        let (app, command) = (make("Byebytes.app/Contents/MacOS", "byebytes-app"), make("Byebytes.app/Contents/MacOS", "byebytes"));
+        let agent = make("Byebytes.app/Contents/Helpers/Byebytes Agent.app/Contents/MacOS", "byebytes-agent");
+        for from in [&app, &command, &agent] {
+            assert_eq!(find_program(from, "byebytes-app"), app);
+            assert_eq!(find_program(from, "byebytes"), command);
+            assert_eq!(find_program(from, "byebytes-agent"), agent);
+        }
+    }
 
     #[test]
     fn sizes_read_well() {

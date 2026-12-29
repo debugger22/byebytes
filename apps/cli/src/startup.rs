@@ -43,6 +43,7 @@ mod system {
 <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 <key>ThrottleInterval</key><integer>60</integer>
 <key>ProcessType</key><string>Interactive</string>
+<key>AssociatedBundleIdentifiers</key><string>dev.byebytes.app</string>
 </dict></plist>
 "#
         );

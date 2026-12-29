@@ -63,13 +63,18 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -qy pkg-config libfontconfig-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev
+          sudo apt-get install -qy pkg-config libfontconfig-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev \
+            xvfb mesa-vulkan-drivers
       - run: rustup component add clippy
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
-      - name: Scan this computer, and check that nothing changed
+      - name: Open the window
         run: |
           cargo build --release --locked
+          # Linux machines at GitHub have no screen and no graphics card, so both are made up.
+          $([ "$RUNNER_OS" = Linux ] && echo xvfb-run -a) packaging/open-window.sh target/release/byebytes-app
+      - name: Scan this computer, and check that nothing changed
+        run: |
           # The build cache is a folder we know is here, so the scan must find it.
           git ls-files -z --others --cached --exclude-standard | sort -z | xargs -0 git hash-object > "$RUNNER_TEMP/before"
           ./target/release/byebytes scan . --json > "$RUNNER_TEMP/scan.json"

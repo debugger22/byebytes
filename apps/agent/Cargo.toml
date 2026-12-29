@@ -38,3 +38,6 @@ tauri-winrt-notification.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni.workspace = true
 notify-rust.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+winresource.workspace = true
