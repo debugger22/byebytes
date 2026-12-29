@@ -1,0 +1,52 @@
+[[case]]
+rule = "xcode-derived-data"
+system = "macos"
+finds = "~/Library/Developer/Xcode/DerivedData/App-abc"
+files = ["~/Library/Developer/Xcode/DerivedData/App-abc/info.plist"]
+
+[[case]]
+rule = "xcode-device-support"
+system = "macos"
+finds = "~/Library/Developer/Xcode/iOS DeviceSupport/iPhone 26.0"
+files = ["~/Library/Developer/Xcode/iOS DeviceSupport/iPhone 26.0/Symbols/x"]
+
+[[case]]
+rule = "simulator-caches"
+system = "macos"
+finds = "~/Library/Developer/CoreSimulator/Caches"
+files = ["~/Library/Developer/CoreSimulator/Caches/dyld/x"]
+
+[[case]]
+rule = "simulator-devices"
+system = "macos"
+finds = "~/Library/Developer/CoreSimulator/Devices/ABC"
+files = ["~/Library/Developer/CoreSimulator/Devices/ABC/device.plist"]
+
+[[case]]
+rule = "xcode-archives"
+system = "macos"
+finds = "~/Library/Developer/Xcode/Archives"
+files = []
+
+[[case]]
+rule = "swiftpm-build"
+finds = ".build"
+files = ["Package.swift", ".build/workspace-state.json"]
+
+[[case]]
+rule = "swiftpm-cache"
+system = "macos"
+finds = "~/Library/Caches/org.swift.swiftpm"
+files = ["~/Library/Caches/org.swift.swiftpm/repositories/x"]
+
+[[case]]
+rule = "cocoapods"
+finds = "ios/Pods"
+files = ["ios/Podfile", "ios/Pods/Manifest.lock"]
+also = ["ios/Podfile.lock"]
+
+[[case]]
+rule = "cocoapods-cache"
+system = "macos"
+finds = "~/Library/Caches/CocoaPods"
+files = ["~/Library/Caches/CocoaPods/Pods/x"]

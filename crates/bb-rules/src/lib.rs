@@ -65,6 +65,9 @@ pub struct Rule {
     /// Without one of these here or in a parent folder, versions could change, so the group becomes Look.
     #[serde(default)]
     pub pinned_by: Vec<String>,
+    /// Git repos inside are normal here. For any other rule, finding one means someone has to look.
+    #[serde(default)]
+    pub repos_inside: bool,
     /// How to get it back, in words or as a command to show. Never run.
     pub restore: String,
 }
@@ -115,6 +118,7 @@ const BUILT_IN: &[(&str, &str)] = &[
     ("agents.toml", include_str!("../../../rules/agents.toml")),
     ("android.toml", include_str!("../../../rules/android.toml")),
     ("apple.toml", include_str!("../../../rules/apple.toml")),
+    ("cloud.toml", include_str!("../../../rules/cloud.toml")),
     ("javascript.toml", include_str!("../../../rules/javascript.toml")),
     ("python.toml", include_str!("../../../rules/python.toml")),
     ("rust.toml", include_str!("../../../rules/rust.toml")),
@@ -181,10 +185,27 @@ impl RuleSet {
 }
 
 /// Folder names that no rule may match, and that nothing may be removed from.
-fn off_limits_name(name: &str) -> bool {
+pub fn off_limits_name(name: &str) -> bool {
     const NAMES: &[&str] = &[
-        ".git", ".hg", ".svn", ".jj", ".ssh", ".gnupg", ".aws", ".kube", ".password-store", "Keychains", "Mobile Documents", "CloudStorage", "Dropbox",
-        "OneDrive", "Google Drive", "iCloudDrive", "Time Machine Backups", ".Trash", ".Trashes",
+        ".git",
+        ".hg",
+        ".svn",
+        ".jj",
+        ".ssh",
+        ".gnupg",
+        ".aws",
+        ".kube",
+        ".password-store",
+        "Keychains",
+        "Mobile Documents",
+        "CloudStorage",
+        "Dropbox",
+        "OneDrive",
+        "Google Drive",
+        "iCloudDrive",
+        "Time Machine Backups",
+        ".Trash",
+        ".Trashes",
     ];
     NAMES.iter().any(|n| n.eq_ignore_ascii_case(name))
 }
@@ -247,7 +268,8 @@ mod tests {
     fn built_in_rules_are_valid_and_all_listed() {
         assert!(RuleSet::built_in().unwrap().rules().len() > 20);
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rules");
-        let on_disk: BTreeSet<_> = std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.ends_with(".toml")).collect();
+        let on_disk: BTreeSet<_> =
+            std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.ends_with(".toml")).collect();
         assert_eq!(on_disk, BUILT_IN.iter().map(|(n, _)| n.to_string()).collect());
     }
 
@@ -262,7 +284,17 @@ mod tests {
     #[test]
     fn dangerous_rules_are_refused() {
         let ok = "beside = [\"a\"]\ngit_ignored = true\n";
-        for bad in ["folder = [\".git\"]", "folder = [\".SSH\"]", "folder = [\"*\"]", "folder = [\"a/b\"]", "folder = [\"\"]", "at.any = [\"/etc\"]", "at.any = [\"~/../x\"]", "run = \"rm -rf /\"", "contains = [\"../x\"]\nfolder = [\"a\"]"] {
+        for bad in [
+            "folder = [\".git\"]",
+            "folder = [\".SSH\"]",
+            "folder = [\"*\"]",
+            "folder = [\"a/b\"]",
+            "folder = [\"\"]",
+            "at.any = [\"/etc\"]",
+            "at.any = [\"~/../x\"]",
+            "run = \"rm -rf /\"",
+            "contains = [\"../x\"]\nfolder = [\"a\"]",
+        ] {
             assert!(rule(&format!("{ok}{bad}")).is_err(), "{bad}");
         }
     }
@@ -279,7 +311,17 @@ mod tests {
 
     #[test]
     fn names_and_places() {
-        for (p, n, want) in [("a", "a", true), ("a", "ab", false), ("*.gradle", "build.gradle", true), ("build.gradle*", "build.gradle.kts", true), ("*@*", "x@1", true), ("a*a", "a", false), ("*", "", true), ("a*b*c", "a1b2c", true), ("a*b*c", "ac", false)] {
+        for (p, n, want) in [
+            ("a", "a", true),
+            ("a", "ab", false),
+            ("*.gradle", "build.gradle", true),
+            ("build.gradle*", "build.gradle.kts", true),
+            ("*@*", "x@1", true),
+            ("a*a", "a", false),
+            ("*", "", true),
+            ("a*b*c", "a1b2c", true),
+            ("a*b*c", "ac", false),
+        ] {
             assert_eq!(name_matches(p, n), want, "{p} {n}");
         }
         let home = std::env::temp_dir();

@@ -1,0 +1,10 @@
+[[case]]
+rule = "terraform"
+finds = "infra/.terraform"
+files = ["infra/main.tf", "infra/.terraform/providers/x"]
+also = ["infra/.terraform.lock.hcl"]
+
+[[case]]
+why = "Local state is the only record of what was built, so it is never a match"
+leaves = "infra/terraform.tfstate.d"
+files = ["infra/main.tf", "infra/terraform.tfstate.d/production/terraform.tfstate"]

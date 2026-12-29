@@ -53,6 +53,7 @@ folder = [".build"]
 beside = ["Package.swift"]
 contains = ["workspace-state.json", "checkouts", "artifacts", "debug", "release"]
 git_ignored = true
+repos_inside = true
 restore = "swift build"
 
 [[rule]]

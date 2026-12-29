@@ -1,0 +1,37 @@
+[[case]]
+rule = "python-venv"
+finds = ".venv"
+files = ["pyproject.toml", ".venv/pyvenv.cfg"]
+also = ["pdm.lock"]
+
+[[case]]
+rule = "python-tool-caches"
+finds = ".pytest_cache"
+files = [".pytest_cache/CACHEDIR.TAG"]
+
+[[case]]
+rule = "pip-cache"
+system = "linux"
+finds = "~/.cache/pip"
+files = ["~/.cache/pip/http-v2/x"]
+
+[[case]]
+rule = "uv-cache"
+system = "macos"
+finds = "~/.cache/uv"
+files = ["~/.cache/uv/CACHEDIR.TAG"]
+
+[[case]]
+rule = "huggingface-models"
+finds = "~/.cache/huggingface/hub/models--a--b"
+files = ["~/.cache/huggingface/hub/models--a--b/blobs/x"]
+
+[[case]]
+rule = "ollama-models"
+finds = "~/.ollama/models"
+files = ["~/.ollama/models/manifests/x"]
+
+[[case]]
+why = "A folder of settings that is called env"
+leaves = "env"
+files = ["requirements.txt", "env/production.env"]

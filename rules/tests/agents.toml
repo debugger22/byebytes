@@ -1,0 +1,9 @@
+[[case]]
+rule = "claude-code-history"
+finds = "~/.claude/projects"
+files = []
+
+[[case]]
+rule = "codex-history"
+finds = "~/.codex/sessions"
+files = []

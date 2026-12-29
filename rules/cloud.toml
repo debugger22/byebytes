@@ -1,0 +1,10 @@
+[[rule]]
+id = "terraform"
+name = "Terraform downloads"
+group = "download"
+folder = [".terraform"]
+beside = ["*.tf", "*.tofu"]
+contains = ["providers", "modules"]
+git_ignored = true
+pinned_by = [".terraform.lock.hcl"]
+restore = "terraform init, with the same backend options as before"

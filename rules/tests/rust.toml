@@ -1,0 +1,35 @@
+[[case]]
+rule = "rust-target"
+finds = "target"
+files = ["Cargo.toml", "target/CACHEDIR.TAG"]
+
+[[case]]
+rule = "rust-shared-target"
+finds = "~/builds"
+files = ["~/builds/.rustc_info.json", "~/.cargo/config.toml"]
+text = { "~/.cargo/config.toml" = "[build]\ntarget-dir = \"builds\"\n" }
+
+[[case]]
+rule = "cargo-registry"
+finds = "~/.cargo/registry"
+files = ["~/.cargo/registry/index/x"]
+
+[[case]]
+rule = "cargo-git"
+finds = "~/.cargo/git"
+files = ["~/.cargo/git/db/x"]
+
+[[case]]
+rule = "rust-toolchains"
+finds = "~/.rustup/toolchains/stable"
+files = ["~/.rustup/toolchains/stable/bin/rustc"]
+
+[[case]]
+why = "Maven also builds into target"
+leaves = "target"
+files = ["pom.xml", "target/classes/A.class"]
+
+[[case]]
+why = "A module that is called target"
+leaves = "src/target"
+files = ["Cargo.toml", "src/target/mod.rs"]

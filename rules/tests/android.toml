@@ -1,0 +1,61 @@
+[[case]]
+rule = "gradle-build"
+finds = "app/build"
+files = ["app/build.gradle.kts", "app/build/outputs/apk/x.apk"]
+
+[[case]]
+rule = "gradle-project-cache"
+finds = ".gradle"
+files = ["gradlew", ".gradle/8.9/fileHashes/x"]
+
+[[case]]
+rule = "android-native-build"
+finds = "app/.cxx"
+files = ["app/build.gradle", "app/.cxx/Debug/x"]
+
+[[case]]
+rule = "gradle-caches"
+finds = "~/.gradle/caches"
+files = ["~/.gradle/caches/modules-2/x"]
+
+[[case]]
+rule = "gradle-versions"
+finds = "~/.gradle/wrapper/dists/gradle-8.9-bin"
+files = ["~/.gradle/wrapper/dists/gradle-8.9-bin/abc/gradle-8.9/x"]
+
+[[case]]
+rule = "kotlin-native"
+finds = "~/.konan"
+files = ["~/.konan/dependencies/x"]
+
+[[case]]
+rule = "maven-repository"
+finds = "~/.m2/repository"
+files = ["~/.m2/repository/org/x"]
+
+[[case]]
+rule = "android-emulators"
+finds = "~/.android/avd/Pixel.avd"
+files = ["~/.android/avd/Pixel.avd/config.ini"]
+
+[[case]]
+rule = "android-system-images"
+system = "linux"
+finds = "~/Android/Sdk/system-images/android-36"
+files = ["~/Android/Sdk/system-images/android-36/google_apis/x86_64/package.xml"]
+
+[[case]]
+rule = "android-ndk"
+system = "macos"
+finds = "~/Library/Android/sdk/ndk/27.0"
+files = ["~/Library/Android/sdk/ndk/27.0/source.properties"]
+
+[[case]]
+why = "A Java package that is called build"
+leaves = "src/main/java/build"
+files = ["build.gradle", "src/main/java/build/Tool.java"]
+
+[[case]]
+why = "Hand-written build scripts beside a Gradle file"
+leaves = "build"
+files = ["build.gradle", "build/release.sh"]

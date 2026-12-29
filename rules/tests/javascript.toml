@@ -1,0 +1,79 @@
+[[case]]
+rule = "node-modules"
+finds = "node_modules"
+files = ["package.json", "node_modules/.package-lock.json"]
+also = ["package-lock.json"]
+
+[[case]]
+rule = "nextjs"
+finds = "web/.next"
+files = ["web/package.json", "web/.next/BUILD_ID"]
+
+[[case]]
+rule = "web-framework-output"
+finds = ".svelte-kit"
+files = ["package.json"]
+
+[[case]]
+rule = "web-build-output"
+finds = "dist"
+files = ["package.json"]
+text = { "package.json" = '{"scripts":{"build":"vite build"}}' }
+
+[[case]]
+rule = "npm-cache"
+system = "linux"
+finds = "~/.npm/_cacache"
+files = ["~/.npm/_cacache/index-v5/x"]
+
+[[case]]
+rule = "yarn-cache"
+system = "windows"
+finds = "~/AppData/Local/Yarn/Cache"
+files = ["~/AppData/Local/Yarn/Cache/v6/x"]
+
+[[case]]
+rule = "bun-cache"
+finds = "~/.bun/install/cache"
+files = ["~/.bun/install/cache/react@19.0.0/x"]
+
+[[case]]
+rule = "pnpm-store"
+system = "macos"
+finds = "~/Library/pnpm/store"
+files = ["~/Library/pnpm/store/v10/files/x"]
+
+[[case]]
+rule = "playwright-browsers"
+system = "macos"
+finds = "~/Library/Caches/ms-playwright/chromium-1200"
+files = ["~/Library/Caches/ms-playwright/chromium-1200/INSTALLATION_COMPLETE"]
+
+[[case]]
+rule = "puppeteer-browsers"
+finds = "~/.cache/puppeteer"
+files = ["~/.cache/puppeteer/chrome/x"]
+
+[[case]]
+rule = "nvm-versions"
+system = "macos"
+finds = "~/.nvm/versions/node/v24.0.0"
+files = ["~/.nvm/versions/node/v24.0.0/bin/node"]
+
+[[case]]
+why = "Nothing in package.json builds it, so it may be all there is"
+leaves = "dist"
+files = ["package.json", "dist/report.pdf"]
+text = { "package.json" = '{"scripts":{"test":"x"}}' }
+
+[[case]]
+why = "A package inside node_modules is not a project"
+leaves = "node_modules/lib/dist"
+files = ["package.json", "node_modules/lib/package.json", "node_modules/lib/dist/x.js"]
+text = { "node_modules/lib/package.json" = '{"scripts":{"build":"x"}}' }
+
+[[case]]
+why = "A package.json that cannot be read proves nothing"
+leaves = "out"
+files = ["package.json", "out/x"]
+text = { "package.json" = "not json" }
