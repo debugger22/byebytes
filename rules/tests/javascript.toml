@@ -17,7 +17,7 @@ files = ["package.json"]
 [[case]]
 rule = "web-build-output"
 finds = "dist"
-files = ["package.json"]
+files = ["package.json", "dist/assets/app.js"]
 text = { "package.json" = '{"scripts":{"build":"vite build"}}' }
 
 [[case]]
@@ -59,6 +59,12 @@ rule = "nvm-versions"
 system = "macos"
 finds = "~/.nvm/versions/node/v24.0.0"
 files = ["~/.nvm/versions/node/v24.0.0/bin/node"]
+
+[[case]]
+why = "Finished videos, in a project that also has a build script"
+leaves = "out"
+files = ["package.json", "out/launch.mp4"]
+text = { "package.json" = '{"scripts":{"build":"remotion bundle"}}' }
 
 [[case]]
 why = "Nothing in package.json builds it, so it may be all there is"

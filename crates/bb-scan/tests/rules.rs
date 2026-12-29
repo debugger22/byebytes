@@ -27,6 +27,9 @@ struct Case {
     #[serde(default)]
     text: BTreeMap<String, String>,
     system: Option<String>,
+    /// It must be found, but only for someone to look at.
+    #[serde(default)]
+    look: bool,
 }
 
 #[derive(Deserialize)]
@@ -102,7 +105,7 @@ fn project_folders() {
     let base = real_path(temp.path()).unwrap();
     let (home, code) = (base.join("home"), base.join("code"));
     fs::create_dir_all(&home).unwrap();
-    let mut expected: Vec<(String, PathBuf, Option<String>)> = vec![];
+    let mut expected: Vec<(String, PathBuf, Option<String>, bool)> = vec![];
     let mut make = |name: String, case: &Case, without: Option<&String>, ignore: bool, track: bool, want: bool| {
         let repo = code.join(name);
         let folder = case.finds.as_ref().or(case.leaves.as_ref()).unwrap();
@@ -118,7 +121,7 @@ fn project_folders() {
         if track {
             git(&repo, &["add", "-f", &format!("{folder}/some-output")]);
         }
-        expected.push((case.why.clone().unwrap_or_default(), repo.join(folder), case.rule.clone().filter(|_| want)));
+        expected.push((case.why.clone().unwrap_or_default(), repo.join(folder), case.rule.clone().filter(|_| want), case.look));
     };
     for (n, case) in cases().iter().filter(|c| c.finds.as_ref().or(c.leaves.as_ref()).is_some_and(|f| !f.starts_with('~'))).enumerate() {
         let good = case.rule.is_some();
@@ -132,10 +135,10 @@ fn project_folders() {
         }
     }
     let found = scan(&home, "linux", &[code]);
-    for (why, path, want) in &expected {
+    for (why, path, want, look) in &expected {
         let hit = found.iter().find(|i| &i.path == path);
         assert_eq!(hit.map(|i| &i.rule), want.as_ref(), "{} {why}", path.display());
-        assert!(hit.is_none_or(|i| i.group != Group::Look && i.size.files > 0), "{hit:?}");
+        assert!(hit.is_none_or(|i| (i.group == Group::Look) == *look && i.size.files > 0), "{hit:?}");
     }
     assert!(expected.len() > 45, "{}", expected.len());
     assert_eq!(found.len(), expected.iter().filter(|e| e.2.is_some()).count(), "found something no case expects");

@@ -65,6 +65,9 @@ pub struct Rule {
     /// Without one of these here or in a parent folder, versions could change, so the group becomes Look.
     #[serde(default)]
     pub pinned_by: Vec<String>,
+    /// Things inside that someone may want to keep. Finding one makes the group Look.
+    #[serde(default)]
+    pub look_if: Vec<String>,
     /// Git repos inside are normal here. For any other rule, finding one means someone has to look.
     #[serde(default)]
     pub repos_inside: bool,
@@ -173,7 +176,7 @@ impl RuleSet {
                 return fail("folder names must be exact names, and not one that is off limits");
             }
             let inside = |p: &String| Path::new(p).components().any(|c| !matches!(c, Component::Normal(_)));
-            if rule.contains.iter().any(inside) || rule.beside.iter().any(|p| p.contains(['/', '\\'])) {
+            if rule.contains.iter().chain(&rule.look_if).any(inside) || rule.beside.iter().any(|p| p.contains(['/', '\\'])) {
                 return fail("evidence must stay inside or beside the folder");
             }
             if rule.at.values().flatten().any(|p| p.contains("..") || !(p.starts_with('~') || p.starts_with("${"))) {

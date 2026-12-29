@@ -5,6 +5,8 @@ group = "rebuild"
 folder = ["build"]
 beside = ["build.gradle", "build.gradle.kts"]
 contains = ["intermediates", "outputs", "tmp", "classes", "libs", "kotlin", "generated", "reports"]
+# A release build, and the file needed to read its crash reports.
+look_if = ["outputs/mapping/*elease/mapping.txt", "outputs/bundle/*elease/*.aab", "outputs/apk/*elease/*.apk", "outputs/apk/*/release/*.apk"]
 git_ignored = true
 restore = "./gradlew build"
 

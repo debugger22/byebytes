@@ -261,6 +261,10 @@ impl<'a> Scanner<'a> {
             group = group.max(Group::Look);
             notes.push("No lockfile, so you could get different versions back".into());
         }
+        if let Some(found) = evidence::contains(&path, &rule.look_if) {
+            group = group.max(Group::Look);
+            notes.push(format!("It holds {found}, which you may want to keep"));
+        }
         Item { rule: rule.id.clone(), name: rule.name.clone(), group, path, size: Size::default(), evidence, notes, restore: rule.restore.clone() }
     }
 

@@ -17,6 +17,7 @@ restore = "cargo build"            # shown to people, never run
 - **At least two kinds of evidence.** A folder's name does not count. The app refuses a rule without them.
 - **All evidence that can be checked must pass.** The only exception is `git_ignored` outside a Git repo, where the other evidence has to be enough.
 - **`pinned_by`** lists lockfiles. Without one, versions could change, so the item moves to "look".
+- **`look_if`** lists things inside that someone may want to keep, such as a release build. Finding one also moves the item to "look".
 - **`report`** means the size is shown and nothing is ever removed.
 
 ## Tests

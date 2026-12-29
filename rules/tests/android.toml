@@ -4,6 +4,12 @@ finds = "app/build"
 files = ["app/build.gradle.kts", "app/build/outputs/apk/x.apk"]
 
 [[case]]
+rule = "gradle-build"
+look = true
+finds = "app/build"
+files = ["app/build.gradle", "app/build/outputs/mapping/prodRelease/mapping.txt"]
+
+[[case]]
 rule = "gradle-project-cache"
 finds = ".gradle"
 files = ["gradlew", ".gradle/8.9/fileHashes/x"]
