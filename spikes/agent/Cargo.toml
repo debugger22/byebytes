@@ -1,0 +1,10 @@
+[package]
+name = "spike-agent"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+png = "0.18"
+tao = "0.38"
+tray-icon = "0.29"
