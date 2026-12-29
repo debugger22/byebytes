@@ -54,14 +54,14 @@ dependencies = [
 
 [[package]]
 name = "bb-platform"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "bb-rules"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "serde",
  "toml",
@@ -69,7 +69,7 @@ dependencies = [
 
 [[package]]
 name = "bb-scan"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "bb-platform",
  "bb-rules",
@@ -88,7 +88,7 @@ checksum = "3b5a669bcc736fea33ebf6dd91582933f8a3a409fec6b08e0a36d401736a86a6"
 
 [[package]]
 name = "byebytes"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "bb-platform",
  "bb-rules",
