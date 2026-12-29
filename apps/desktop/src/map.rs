@@ -283,6 +283,7 @@ fn with_words(tile: Tile, model: &Model, home: &Path) -> Tile {
     let more = match () {
         () if tile.state == State::Kept => "kept".into(),
         () if kind.tool_only => "use its own tool".into(),
+        () if row.is_shared => "shared by your projects".into(),
         () => ago(row.changed, now()).to_lowercase(),
     };
     // A worktree has a name of its own.
@@ -694,6 +695,7 @@ mod tests {
             files: 1,
             changed: None,
             recent: false,
+            is_shared: false,
             fate: *fate,
             ticked: *ticked,
         };

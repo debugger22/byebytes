@@ -247,6 +247,19 @@ impl Shell {
             .child(right)
     }
 
+    /// A list of what could go looks like a list of what will. So the page says which is which.
+    fn how_to_read(&self) -> Option<&'static str> {
+        let any = self.model.sum.going > 0;
+        match self.phase {
+            Phase::Cleaning(_) => None,
+            _ if self.model.rows.is_empty() => None,
+            Phase::Ready if any => Some("Each tile is a folder. Filled ones go when you clean, outlined ones stay. Click one to change it."),
+            Phase::Ready => Some("Each tile is a folder, and all of them stay. Click one to take it along."),
+            Phase::Done(_) if any => Some("The rest is still on your disk. Filled tiles are ticked for the next cleanup."),
+            Phase::Done(_) => Some("The rest is still on your disk, and nothing is ticked."),
+        }
+    }
+
     /// Every folder by size, and below it what the pointer is on.
     fn tiles(&self, cx: &Context<Self>) -> impl IntoElement {
         let t = &self.theme;
@@ -302,8 +315,7 @@ impl Shell {
                 let name = if tile.is_path { path(tile.says.clone()) } else { div().child(tile.says.clone()) };
                 div().child(name.flex_1().min_w_0().text_color(t.ink)).child(div().flex_none().child(tile.note.clone()))
             }
-            None if self.model.sum.going == 0 || !matches!(self.phase, Phase::Ready) => div(),
-            None => div().child(say("map-how", "Each tile is a folder, as large as the space it takes. Click one to leave it out.")),
+            None => div().children(self.how_to_read().map(|words| say("map-how", words))),
         };
         div()
             .flex()
@@ -401,7 +413,7 @@ impl Shell {
             Fate::Kept => "Kept".into(),
             Fate::Gone => "Removed".into(),
             Fate::Held => "On hold".into(),
-            Fate::Free => ago(row.changed, now()),
+            Fate::Free => row.when(now()),
         };
         let folder = row.path.clone();
         line(t)

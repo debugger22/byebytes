@@ -273,7 +273,7 @@ impl Shell {
             Fate::Kept => "Kept".into(),
             Fate::Gone => "Removed".into(),
             Fate::Held => "On hold".into(),
-            Fate::Free => ago(row.changed, now()),
+            Fate::Free => row.when(now()),
         };
         // In a project, everything starts with the same folder.
         let inside = row.project.as_ref().filter(|_| self.list.by_project).and_then(|p| row.path.strip_prefix(p).ok());
@@ -315,6 +315,7 @@ impl Shell {
         let (facts, notes, back) = self.facts(row);
         let kind = self.model.kinds.get(row.kind);
         let list_of = row.path.clone();
+        let used = if row.is_shared { "shared by your projects".into() } else { format!("last used {}", ago(row.changed, now()).to_lowercase()) };
         let head = div()
             .flex()
             .flex_col()
@@ -337,7 +338,7 @@ impl Shell {
                     )
                     .child(div().flex_none().text_size(px(HEADING)).line_height(px(30.)).font_weight(FontWeight::SEMIBOLD).child(exact(row.frees))),
             )
-            .child(say("meta", format!("{}, last used {}", many(row.files, "file"), ago(row.changed, now()).to_lowercase())).text_color(t.ink2));
+            .child(say("meta", format!("{}, {used}", many(row.files, "file"))).text_color(t.ink2));
         let again = kind.is_some_and(|k| !k.tool_only && matches!(k.group, Group::Rebuild | Group::Download)) && row.fate == Fate::Free;
         let project = row.project.clone().filter(|_| again && !self.is_busy());
         let buttons = div()
@@ -428,7 +429,7 @@ impl Shell {
         let t = &self.theme;
         // Its own sum is known already. With 100,000 folders, adding them up for every frame would show.
         let sum = if found.len() == kind.rows.len() { kind.sum } else { self.model.sum_of(found) };
-        let one = |r: &Row| Slice { name: r.shown.clone(), note: ago(r.changed, now()), used: r.frees, group: group_number(kind.group) };
+        let one = |r: &Row| Slice { name: r.shown.clone(), note: r.when(now()), used: r.frees, group: group_number(kind.group) };
         let lines = first_few(found, sum.all, |r| self.model.rows.get(*r).map(one));
         div()
             .flex()

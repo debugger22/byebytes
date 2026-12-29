@@ -1,6 +1,6 @@
 //! Everything the screens show about one scan, worked out once and away from the drawing.
 
-use crate::words::short;
+use crate::words::{ago, short};
 use bb_engine::{WORKTREE, bb_store::Kept};
 use bb_rules::{Group, RuleSet};
 use bb_scan::{Item, Report, Worktree};
@@ -42,15 +42,24 @@ pub struct Row {
     pub frees: u64,
     pub files: u64,
     pub changed: Option<u64>,
-    /// Someone worked on it lately, so it is not ticked at first.
+    /// Someone worked on it lately, or may have, so it is not ticked at first.
     pub recent: bool,
+    /// No project owns it, and its dates do not say when it was last needed.
+    pub is_shared: bool,
     pub fate: Fate,
     pub ticked: bool,
 }
 
+impl Row {
+    pub fn when(&self, now: u64) -> String {
+        if self.is_shared { "Shared".into() } else { ago(self.changed, now) }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Kind {
-    /// Usually one. Rules with the same name are shown as one kind.
+    /// Usually one. Rules with the same name are shown as one kind, but never across groups: a release
+    /// build needs a look, and the other builds do not.
     pub rules: Vec<String>,
     pub name: String,
     pub group: Group,
@@ -180,11 +189,11 @@ impl Model {
         let exists = |p: &Path| p.symlink_metadata().is_ok();
         let known: HashMap<&str, &bb_rules::Rule> = rules.rules().iter().map(|r| (r.id.as_str(), r)).collect();
         let mut kinds: Vec<Kind> = vec![];
-        let mut places: HashMap<(String, bool), usize> = HashMap::new();
+        let mut places: HashMap<(String, u8, bool), usize> = HashMap::new();
         let mut rows = vec![];
         let mut repos = Repos { home, known: HashMap::new() };
         let mut kind_of = |new: Kind| {
-            let at = *places.entry((new.name.clone(), new.tool_only)).or_insert(kinds.len());
+            let at = *places.entry((new.name.clone(), order(new.group), new.tool_only)).or_insert(kinds.len());
             match kinds.get_mut(at) {
                 Some(old) => old.rules.extend(new.rules.into_iter().filter(|r| !old.rules.contains(r)).collect::<Vec<_>>()),
                 None => kinds.push(new),
@@ -202,6 +211,7 @@ impl Model {
                 sum: Sum::default(),
             });
             let kept = bb_engine::is_item_kept(&wishes.keeps, item);
+            let is_shared = known.get(item.rule.as_str()).is_some_and(|r| r.is_shared_download());
             rows.push(Row {
                 from: From::Item(i),
                 kind,
@@ -211,7 +221,8 @@ impl Model {
                 frees: item.size.frees,
                 files: item.size.files,
                 changed: item.size.changed,
-                recent: bb_engine::used_recently(&item.path, item.size.changed, home, wishes.unused_days).is_some(),
+                recent: bb_engine::used_recently(&item.path, item.size.changed, is_shared, home, wishes.unused_days).is_some(),
+                is_shared,
                 fate: if kept { Fate::Kept } else { Fate::Free },
                 ticked: false,
             });
@@ -235,7 +246,8 @@ impl Model {
                 frees: tree.size.frees,
                 files: tree.size.files,
                 changed: tree.size.changed,
-                recent: false,
+                recent: bb_engine::used_recently(&tree.path, tree.size.changed, false, home, wishes.unused_days).is_some(),
+                is_shared: false,
                 fate: if bb_engine::is_worktree_kept(&wishes.keeps, tree) { Fate::Kept } else { Fate::Free },
                 ticked: false,
             });
@@ -446,6 +458,37 @@ pub mod tests {
         assert_eq!(m.search("A/TARGET").unwrap(), HashSet::from([0, 1, 2]).into_iter().filter(|i| m.rows[*i].shown.contains("a/target")).collect());
         assert_eq!(m.search("ollama-models").unwrap(), HashSet::from([4]));
         assert!(m.search("  ").is_none());
+    }
+
+    #[test]
+    fn a_release_build_is_never_ticked_with_the_other_builds() {
+        let temp = tempfile::tempdir().unwrap();
+        let build = |name: &str, group, gb| item("gradle-build", group, temp.path().join(name).join("build"), gb, 90);
+        // Whichever is the largest, and so comes first.
+        for (release, debug) in [(9, 1), (1, 9)] {
+            let mut items = vec![build("release", Group::Look, release), build("debug", Group::Rebuild, debug)];
+            items.sort_by_key(|i| std::cmp::Reverse(i.size.frees));
+            let m = Model::new(Arc::new(Report { items, ..Report::default() }), &RuleSet::built_in().unwrap(), &Wishes::default(), temp.path());
+            assert_eq!(m.kinds.iter().map(|k| (k.group, k.sum.all / GB)).collect::<Vec<_>>(), [(Group::Rebuild, debug), (Group::Look, release)]);
+            assert_eq!(m.sum.going, debug * GB);
+        }
+    }
+
+    #[test]
+    fn what_projects_share_is_not_ticked_by_its_age() {
+        let temp = tempfile::tempdir().unwrap();
+        let items = vec![
+            item("gradle-versions", Group::Download, temp.path().join("gradle-9.6.0-bin"), 1, 90),
+            item("node-modules", Group::Download, temp.path().join("old/node_modules"), 2, 90),
+        ];
+        let model = |unused_days| {
+            let wishes = Wishes { unused_days, ..Wishes::default() };
+            Model::new(Arc::new(Report { items: items.clone(), ..Report::default() }), &RuleSet::built_in().unwrap(), &wishes, temp.path())
+        };
+        let m = model(14);
+        assert_eq!((m.sum.going, m.sum.all), (2 * GB, 3 * GB));
+        assert_eq!(m.rows.iter().map(|r| r.when(now())).collect::<Vec<_>>(), ["3 months ago", "Shared"]);
+        assert_eq!(model(0).sum.going, 3 * GB, "someone turned this off");
     }
 
     #[test]

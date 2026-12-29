@@ -81,6 +81,12 @@ pub fn shared_git_folder(dot_git: &Path) -> Option<PathBuf> {
     (parent.file_name()? == "worktrees").then(|| parent.parent().and_then(real_path)).flatten()
 }
 
+/// Where Git keeps what belongs to one checkout alone, such as its index. For a worktree, that is not
+/// inside the worktree.
+pub fn own_git_folder(dot_git: &Path) -> Option<PathBuf> {
+    if fs::symlink_metadata(dot_git).ok()?.is_dir() { Some(dot_git.to_owned()) } else { linked_git_folder(dot_git) }
+}
+
 fn linked_git_folder(dot_git: &Path) -> Option<PathBuf> {
     let text = fs::read_to_string(dot_git).ok()?;
     let target = text.strip_prefix("gitdir:")?.trim();

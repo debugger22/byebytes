@@ -4,6 +4,7 @@ use super::{line, page, quiet};
 use crate::{
     map::group_number,
     model::Fate,
+    model::Kind,
     parts::{Look, button, heading, headline, path, say, say_code, segments, swatch},
     shell::{Shell, on},
     theme::{LEAD, SMALL, TITLE},
@@ -19,6 +20,11 @@ enum Mode {
     Clean,
     Ask,
     Never,
+}
+
+/// A kind can be in two groups, such as builds and release builds. The choice is for both.
+fn is_twice(kinds: &[Kind], at: usize) -> bool {
+    kinds.get(at).is_some_and(|k| kinds.iter().take(at).any(|other| other.name == k.name && !other.tool_only))
 }
 
 impl Shell {
@@ -191,7 +197,7 @@ impl Shell {
             .gap(px(10.))
             .child(heading("kinds", "By kind"))
             .child(say("kinds-how", words).text_color(t.ink2))
-            .child(div().children(self.model.kinds.iter().enumerate().filter(|(_, k)| !k.tool_only).map(|(i, kind)| {
+            .child(div().children(self.model.kinds.iter().enumerate().filter(|(i, k)| !k.tool_only && !is_twice(&self.model.kinds, *i)).map(|(i, kind)| {
                 let has = |list: &[String]| kind.rules.iter().any(|r| list.contains(r));
                 let never = self.known.keeps.iter().any(|k| matches!(&k.keep, Keep::Rule(r) if kind.rules.contains(r)));
                 // Nothing that needs a look is ever cleaned by itself, so that is not a choice here.

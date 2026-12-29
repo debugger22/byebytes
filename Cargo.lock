@@ -624,7 +624,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bb-engine"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "bb-platform",
  "bb-rules",
@@ -637,7 +637,7 @@ dependencies = [
 
 [[package]]
 name = "bb-platform"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "libc",
  "sysinfo 0.40.5",
@@ -647,7 +647,7 @@ dependencies = [
 
 [[package]]
 name = "bb-rules"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -656,7 +656,7 @@ dependencies = [
 
 [[package]]
 name = "bb-scan"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "bb-platform",
  "bb-rules",
@@ -669,7 +669,7 @@ dependencies = [
 
 [[package]]
 name = "bb-store"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "jiff 1.1.1",
  "rusqlite",
@@ -807,7 +807,7 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "byebytes"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "bb-engine",
  "bb-platform",
@@ -824,7 +824,7 @@ dependencies = [
 
 [[package]]
 name = "byebytes-agent"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "bb-platform",
  "bb-store",
@@ -846,7 +846,7 @@ dependencies = [
 
 [[package]]
 name = "byebytes-app"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "bb-engine",
  "bb-platform",

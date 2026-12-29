@@ -22,7 +22,10 @@ impl Shell {
         let t = &self.theme;
         // Only what is really on this computer. The rest can wait until it is.
         let waits = self.model.kinds.iter().filter(|k| k.rules.iter().any(|r| self.known.waiting.contains(r)));
-        let waits: Vec<&str> = waits.map(|k| k.name.as_str()).collect();
+        let mut waits: Vec<&str> = waits.map(|k| k.name.as_str()).collect();
+        // The same kind can be in two groups, side by side after sorting by name.
+        waits.sort_unstable();
+        waits.dedup();
         if self.known.newer.is_none() && waits.is_empty() {
             return None;
         }

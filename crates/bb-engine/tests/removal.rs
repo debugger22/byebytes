@@ -365,6 +365,51 @@ fn quiet(app: &Path, days: u64) {
     age(app, days);
 }
 
+fn set_time(file: &Path, days: u64) {
+    let then = SystemTime::now() - Duration::from_secs(days * 86400);
+    fs::OpenOptions::new().append(true).open(file).unwrap().set_modified(then).unwrap();
+}
+
+/// What a schedule with these days would take.
+fn unused(s: &Setup, unused_days: u64) -> Vec<PathBuf> {
+    let choice = Choice { unused_days, worktrees: true, ..s.choice() };
+    let mut all: Vec<_> = s.plan(&s.engine(), &choice).entries.iter().map(|e| e.target.path().to_owned()).collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn the_age_of_a_shared_download_says_nothing() {
+    let s = Setup::new();
+    let version = s.base.join("home/.gradle/wrapper/dists/gradle-9.6.0-bin");
+    write(&version.join("abc/gradle-9.6.0/bin/gradle"), "a program");
+    age(&version, 90);
+    assert_eq!(unused(&s, 14), Vec::<PathBuf>::new(), "a project may have used it an hour ago");
+    assert_eq!(unused(&s, 0), [version], "a person can still choose it");
+}
+
+#[test]
+fn work_in_a_worktree_is_work_on_the_project() {
+    let s = Setup::new();
+    let app = s.project("app");
+    let (busy, idle) = (s.code("app-busy"), s.code("app-idle"));
+    for (tree, branch) in [(&busy, "busy"), (&idle, "idle")] {
+        git(&app, &["worktree", "add", "-q", "-b", branch, tree.to_str().unwrap()]);
+        s.build(tree);
+        age(tree, 20);
+    }
+    quiet(&app, 20);
+    let signs = |name: &str| ["index", "HEAD", "logs/HEAD"].map(|f| app.join(".git/worktrees").join(name).join(f));
+    for file in signs("app-busy").iter().chain(&signs("app-idle")) {
+        set_time(file, 20);
+    }
+    let build = |tree: &Path| tree.join("target");
+    assert_eq!(unused(&s, 14), [build(&app), busy.clone(), build(&busy), idle.clone(), build(&idle)]);
+    // A commit in one worktree. Its files did not change, only what Git wrote down about it.
+    set_time(&signs("app-busy")[2], 1);
+    assert_eq!(unused(&s, 14), [idle.clone(), build(&idle)]);
+}
+
 #[test]
 fn one_click_takes_only_what_is_surely_idle() {
     let s = Setup::new();

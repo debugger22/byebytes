@@ -274,8 +274,8 @@ pub struct Shell {
     /// What was put on the clipboard a moment ago.
     pub copied: Option<SharedString>,
     pub answer: Option<Result<Table, String>>,
-    /// Worktrees that a person unticked on their page.
-    pub trees_off: HashSet<PathBuf>,
+    /// Worktrees that a person ticked or unticked on their page.
+    pub trees_flipped: HashSet<PathBuf>,
     pub stats: Option<Rc<Stats>>,
     pub month: Option<usize>,
     /// Which of the times in `stats::BACK` to compare with.
@@ -398,7 +398,7 @@ impl Shell {
             before: None,
             copied: None,
             answer: None,
-            trees_off: HashSet::new(),
+            trees_flipped: HashSet::new(),
             stats: None,
             month: None,
             back: 1,

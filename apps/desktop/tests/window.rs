@@ -199,6 +199,22 @@ fn ticks_change_the_total(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_worktree_someone_just_used_is_not_ticked(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    // Without a history, everything is as it is on the first day.
+    let mut screen = Screen::open(common::made_up_computer(temp.path(), false), cx);
+    screen.go(Page::Worktrees);
+    screen.must_say("7 worktrees are finished.");
+    screen.must_say("One was used in the last 14 days, so it is not ticked.");
+    screen.must_say("Remove 6 worktrees");
+    assert_eq!(screen.tab_to("Remove relay-agent-3").toggled, "False");
+    screen.press("space");
+    screen.must_say("Remove 7 worktrees");
+    screen.press("space");
+    screen.must_say("Remove 6 worktrees");
+}
+
+#[gpui::test]
 fn look_inside_works_with_the_arrow_keys(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let mut screen = Screen::open(common::made_up_computer(temp.path(), true), cx);
@@ -478,7 +494,14 @@ fn a_click_leaves_out_the_tile_below_the_pointer(cx: &mut TestAppContext) {
     // Away from the map, nothing is chosen any more.
     screen.cx.simulate_mouse_move(point(px(5.), px(5.)), None, Modifiers::default());
     screen.settle();
-    screen.must_say("Each tile is a folder, as large as the space it takes.");
+    screen.must_say("Filled ones go when you clean, outlined ones stay.");
+    // After a cleanup, a filled tile is easily taken for something that is gone.
+    screen.shell.update(screen.cx, |s, cx| {
+        s.phase = Phase::Done(Default::default());
+        cx.notify();
+    });
+    screen.settle();
+    screen.must_say("The rest is still on your disk. Filled tiles are ticked for the next cleanup.");
     assert!(screen.tree().1.iter().all(|n| n.role != "ListBoxOption"));
 }
 

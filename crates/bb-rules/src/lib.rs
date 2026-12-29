@@ -130,6 +130,14 @@ pub struct Rule {
 }
 
 impl Rule {
+    /// Downloads that every project on the computer uses, such as Gradle's. Their dates say when
+    /// something was downloaded, not when a build last needed it.
+    pub fn is_shared_download(&self) -> bool {
+        self.group == Group::Download && self.folder.is_empty()
+    }
+}
+
+impl Rule {
     /// The kinds of evidence this rule asks for. The folder's name is not one of them.
     pub fn evidence_kinds(&self) -> usize {
         [!self.beside.is_empty(), !self.contains.is_empty(), self.git_ignored, self.npm_script.is_some(), !self.at.is_empty() || self.setting.is_some()]

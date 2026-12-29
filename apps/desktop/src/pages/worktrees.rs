@@ -2,7 +2,7 @@
 
 use super::{line, page, quiet, strong};
 use crate::{
-    model::Fate,
+    model::{Fate, From, Row},
     parts::{Look, Tick, button, check, heading, headline, path, say},
     shell::{Shell, on},
     theme::{LEAD, SMALL, TITLE},
@@ -11,7 +11,7 @@ use crate::{
 use bb_engine::{bb_store::now, talk::Ticked};
 use bb_scan::Worktree;
 use gpui::{Context, Div, FontWeight, IntoElement, Role, SharedString, div, prelude::*, px};
-use std::path::Path;
+use std::{collections::HashSet, path::Path};
 
 /// Agents keep their worktrees in folders of their own.
 fn made_by(path: &Path) -> &'static str {
@@ -42,15 +42,26 @@ fn sentence(text: &str) -> String {
 impl Shell {
     /// Finished worktrees that can go, whatever is ticked on the first page.
     fn finished(&self) -> Vec<&Worktree> {
+        self.free_trees().map(|(_, tree)| tree).collect()
+    }
+
+    fn free_trees(&self) -> impl Iterator<Item = (&Row, &Worktree)> {
         let rows = self.model.rows.iter().filter(|r| r.fate == Fate::Free);
-        rows.filter_map(|r| if let crate::model::From::Tree(i) = r.from { self.model.report.worktrees.get(i) } else { None }).collect()
+        rows.filter_map(|r| if let From::Tree(i) = r.from { self.model.report.worktrees.get(i).map(|w| (r, w)) } else { None })
+    }
+
+    /// Finished ones that will go. What someone used lately stays, unless a person ticks it.
+    fn going_trees(&self) -> HashSet<&Path> {
+        self.free_trees().filter(|(row, w)| row.recent == self.trees_flipped.contains(&w.path)).map(|(_, w)| w.path.as_path()).collect()
     }
 
     pub fn worktrees_page(&self, cx: &Context<Self>) -> impl IntoElement {
         let t = &self.theme;
         let finished = self.finished();
         let busy: Vec<&Worktree> = self.model.report.worktrees.iter().filter(|w| !w.finished && !w.missing).collect();
-        let going: Vec<&Worktree> = finished.iter().copied().filter(|w| !self.trees_off.contains(&w.path)).collect();
+        let ticks = self.going_trees();
+        let going: Vec<&Worktree> = finished.iter().copied().filter(|w| ticks.contains(w.path.as_path())).collect();
+        let recent = self.free_trees().filter(|(row, w)| row.recent && !ticks.contains(w.path.as_path())).count() as u64;
         let frees: u64 = going.iter().map(|w| w.size.frees).sum();
         let title = match finished.len() as u64 {
             0 => "No worktree is finished.".into(),
@@ -60,7 +71,14 @@ impl Shell {
         let words = if finished.is_empty() {
             "A worktree is finished when nothing in it is uncommitted, and every commit is also somewhere else.".into()
         } else {
-            format!("Nothing in them is only here. Removing them frees {} after 7 days on hold, and the branches stay in Git.", size(frees))
+            let days = many(self.known.settings.unused_days, "day");
+            let left_out = match recent {
+                0 => String::new(),
+                1 => format!(" One was used in the last {days}, so it is not ticked."),
+                n => format!(" {n} were used in the last {days}, so they are not ticked."),
+            };
+            let frees = if going.is_empty() { String::new() } else { format!(" What is ticked frees {} after 7 days on hold.", size(frees)) };
+            format!("Nothing in them is only here, and the branches stay in Git.{frees}{left_out}")
         };
         let ticked = Ticked { items: vec![], worktrees: going.iter().map(|w| (*w).clone()).collect() };
         let top = div()
@@ -109,6 +127,7 @@ impl Shell {
 
     fn table(&self, id: &'static str, trees: &[&Worktree], ticks: bool, cx: &Context<Self>) -> impl IntoElement {
         let t = &self.theme;
+        let going = self.going_trees();
         let cells = |first: Div, by: Div, state: Div, when: Div, bytes: Div| {
             [
                 first.flex_1().min_w_0(),
@@ -145,7 +164,7 @@ impl Shell {
                 let first_file = tree.examples.first().map(|f| format!("Such as {f}"));
                 let when = ago(tree.size.changed, now());
                 let folder = tree.path.clone();
-                let off = self.trees_off.contains(&folder);
+                let on_now = going.contains(folder.as_path());
                 let label = format!("{name}, {}, {state}, {when}, {}", made_by(&tree.path), exact(tree.size.frees));
                 line(t)
                     .id(("tree", i))
@@ -155,7 +174,7 @@ impl Shell {
                     .gap(px(12.))
                     .py(px(10.))
                     .when(ticks, |d| {
-                        let tick = if off { Tick::Off } else { Tick::On };
+                        let tick = if on_now { Tick::On } else { Tick::Off };
                         d.child(div().flex_none().w(px(16.)).pt(px(3.)).child(check(
                             ("tree-tick", i),
                             SharedString::from(format!("Remove {name}")),
@@ -163,8 +182,8 @@ impl Shell {
                             t.mark(2),
                             t,
                             on(cx, move |this, _, cx| {
-                                if !this.trees_off.remove(&folder) {
-                                    this.trees_off.insert(folder.clone());
+                                if !this.trees_flipped.remove(&folder) {
+                                    this.trees_flipped.insert(folder.clone());
                                 }
                                 cx.notify();
                             }),

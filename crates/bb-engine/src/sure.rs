@@ -11,11 +11,15 @@ const QUIET_DAYS: u64 = 14;
 /// Something that came back this soon after a cleanup is still being used.
 const CAME_BACK_DAYS: u64 = 7;
 
-/// Whether something, or the project around it, was used in the last days.
-pub fn used_recently(path: &Path, changed: Option<u64>, home: &Path, days: u64) -> Option<&'static str> {
+/// Whether something, or the project around it, was used in the last days. `is_shared` is for
+/// downloads that belong to no project: nothing says when a build last needed those.
+pub fn used_recently(path: &Path, changed: Option<u64>, is_shared: bool, home: &Path, days: u64) -> Option<&'static str> {
     let recent = |time: u64| bb_store::now().saturating_sub(time) < days * DAY;
     if days == 0 {
         return None;
+    }
+    if is_shared {
+        return Some("is shared by all projects, and may still be needed");
     }
     // Without a date, nobody can say that it is old.
     if changed.is_none_or(recent) {
@@ -29,7 +33,7 @@ pub fn why_not(item: &Item, made_by: &[String], home: &Path, removed: Option<u64
     if item.group != Group::Rebuild {
         return Some("cannot be made again by a build alone");
     }
-    if let Some(why) = used_recently(&item.path, item.size.changed, home, QUIET_DAYS) {
+    if let Some(why) = used_recently(&item.path, item.size.changed, false, home, QUIET_DAYS) {
         return Some(why);
     }
     if let Some(removed) = removed {
@@ -41,19 +45,32 @@ pub fn why_not(item: &Item, made_by: &[String], home: &Path, removed: Option<u64
     (!made_by.iter().any(|program| programs::is_there(program, &item.path, home))).then_some("needs a program that was not found")
 }
 
+fn time(path: &Path) -> Option<u64> {
+    fs::symlink_metadata(path).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok().map(|t| t.as_secs())
+}
+
 /// The last sign of work on the project around something: a commit, a checkout, or a changed file
-/// beside it.
+/// beside it. A worktree is a project of its own.
 fn last_work(path: &Path, home: &Path) -> Option<u64> {
-    let time = |p: &Path| fs::symlink_metadata(p).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok().map(|t| t.as_secs());
     let mut last = None;
-    for folder in path.ancestors().skip(1).take_while(|a| *a != home && a.parent().is_some()).take(8) {
+    let around = usize::from(!path.join(".git").exists());
+    for folder in path.ancestors().skip(around).take_while(|a| *a != home && a.parent().is_some()).take(8) {
         let files = fs::read_dir(folder).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())).map(|e| e.path());
         last = files.filter_map(|p| time(&p)).chain(last).max();
         let git = folder.join(".git");
         if git.exists() {
-            return [git.join("index"), git.join("HEAD"), git.join("logs/HEAD")].iter().filter_map(|p| time(p)).chain(last).max();
+            return last_git(&git).into_iter().chain(last).max();
         }
     }
     // Shared places, such as Xcode's, are not in a project. Files beside them say nothing.
     None
+}
+
+/// When Git last wrote down a commit or a checkout. Someone who works in a worktree also works on the
+/// project it belongs to, but not on its other worktrees.
+fn last_git(dot_git: &Path) -> Option<u64> {
+    let own = bb_scan::own_git_folder(dot_git)?;
+    let worktrees = fs::read_dir(own.join("worktrees")).into_iter().flatten().flatten().map(|e| e.path());
+    let signs = |folder: &Path| ["index", "HEAD", "logs/HEAD"].iter().filter_map(|f| time(&folder.join(f))).max();
+    signs(&own).into_iter().chain(worktrees.filter_map(|w| signs(&w))).max()
 }

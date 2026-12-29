@@ -54,6 +54,9 @@ fn expected(model: &Model, stats: Option<&Stats>, settings: &Settings) -> (u64, 
     (ready.map(|r| r.frees).sum(), stats.map_or(0, |s| s.grows.iter().filter(|g| may(g.1)).map(|g| g.2).sum()))
 }
 
+/// Where the icon of the background part is.
+const BAR: &str = if cfg!(target_os = "macos") { "menu bar" } else { "tray" };
+
 impl Shell {
     pub fn schedule_page(&self, cx: &Context<Self>) -> impl IntoElement {
         let t = &self.theme;
@@ -66,7 +69,7 @@ impl Shell {
             Every::Month => "on the last Sunday of the month",
             Every::Off => "",
         };
-        let turn_on = format!("Byebytes is not running in the background. Turn it on, and it cleans {when} {at}");
+        let turn_on = format!("Byebytes is not running in the background, so it has no icon in the {BAR}. Turn it on, and it cleans {when} {at}");
         let (title, words) = match s.clean {
             // The plan below is only a plan, so it cannot be the headline.
             _ if is_off && s.clean != Every::Off => (vec!["Nothing runs".into(), "by itself yet.".into()], turn_on.as_str()),
@@ -114,7 +117,13 @@ impl Shell {
             .items_center()
             .gap(px(14.))
             .child(
-                say("agent-off", "Byebytes is not running in the background, so it cannot tell you anything either.").flex_1().min_w_0().text_size(px(SMALL)),
+                say(
+                    "agent-off",
+                    format!("Run it in the background for an icon in the {BAR} and a warning before the disk is full. It removes nothing by itself."),
+                )
+                .flex_1()
+                .min_w_0()
+                .text_size(px(SMALL)),
             )
             .child(button("agent-on", "Turn it on", Look::Small, true, t, on(cx, |this, _, cx| this.agent_command("on", cx))))
     }

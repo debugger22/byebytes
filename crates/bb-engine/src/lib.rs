@@ -280,7 +280,7 @@ impl Engine {
             if !wanted || !inside || !named {
                 continue;
             }
-            if sure::used_recently(target.path(), target.size().changed, &self.home, choice.unused_days).is_some() {
+            if sure::used_recently(target.path(), target.size().changed, scanner.is_shared_download(target.rule()), &self.home, choice.unused_days).is_some() {
                 continue;
             }
             if scanner.is_tool_only(target.rule()) {
@@ -367,7 +367,7 @@ impl Engine {
         {
             return refuse(why);
         }
-        if let Some(why) = sure::used_recently(path, fresh.size().changed, &self.home, plan.unused_days) {
+        if let Some(why) = sure::used_recently(path, fresh.size().changed, scanner.is_shared_download(fresh.rule()), &self.home, plan.unused_days) {
             return refuse(why);
         }
         match keep::inside(&keeps, path) {

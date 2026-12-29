@@ -20,7 +20,7 @@ use std::{
 pub use docker::DockerItem;
 pub use git::{from_git, run as git};
 pub use measure::{Part, parts};
-pub use worktree::{HOLDING_FOLDER, Reason, Worktree};
+pub use worktree::{HOLDING_FOLDER, Reason, Worktree, own_git_folder};
 
 /// Space on the disk, in bytes.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -331,6 +331,10 @@ impl<'a> Scanner<'a> {
     /// Whether only the tool that made something may remove it.
     pub fn is_tool_only(&self, rule: &str) -> bool {
         self.rules.rules().iter().any(|r| r.id == rule && r.tool_only)
+    }
+
+    pub fn is_shared_download(&self, rule: &str) -> bool {
+        self.rules.rules().iter().any(|r| r.id == rule && r.is_shared_download())
     }
 
     /// Whether a rule finds folders inside projects, and not one shared place.
