@@ -218,6 +218,7 @@ pub fn work(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, work: &Work) -> Re
         std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
         Store::open(&folder.join("history.db")).map_err(text)?
     };
+    bb_engine::meet(&store, &crate::clean::built_in()?).map_err(text)?;
     let settings = store.settings().map_err(text)?;
     let free = bb_platform::free_space(home).map_or(0, |(free, _)| free);
     let choice = match work {

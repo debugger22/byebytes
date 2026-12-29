@@ -6,7 +6,7 @@ mod updates;
 mod watch;
 
 use bb_platform::bytes;
-use bb_rules::{Group, RuleSet};
+use bb_rules::Group;
 use bb_scan::{Item, Progress, Report, Scanner, Worktree};
 use clap::{Parser, Subcommand};
 use std::{
@@ -122,8 +122,15 @@ enum Command {
     History,
     /// Explain what Byebytes thinks a folder is, and why
     Why { folder: PathBuf },
-    /// List the rules
-    Rules,
+    /// List the rules, and choose which ones may clean by themselves
+    Rules {
+        /// Let this rule clean by itself, on a schedule or with --yes. Can be repeated
+        #[arg(long, value_name = "RULE")]
+        allow: Vec<String>,
+        /// Clean what this rule finds only when you choose it. Can be repeated
+        #[arg(long, value_name = "RULE", conflicts_with = "allow")]
+        ask: Vec<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -151,7 +158,7 @@ fn main() -> ExitCode {
 }
 
 fn run(command: Command) -> Result<String, String> {
-    let rules = RuleSet::built_in().map_err(|e| format!("the built-in rules are broken: {e}"))?;
+    let rules = clean::built_in()?;
     let home = std::env::home_dir().filter(|h| h.is_dir()).ok_or("could not find your home folder")?;
     let var = |name: &str| std::env::var(name).ok();
     let scanner = Scanner::new(&rules, &home, bb_platform::SYSTEM, &var);
@@ -183,17 +190,7 @@ fn run(command: Command) -> Result<String, String> {
         Command::Worktree(WorktreeCommand::Done { folder, dry_run }) => clean::worktree_done(&scanner, &home, &var, &folder, dry_run),
         Command::History => clean::history(&home, &var),
         Command::Why { folder } => why(&scanner, &folder),
-        Command::Rules => {
-            let mut out = String::new();
-            for group in [Group::Rebuild, Group::Download, Group::Look, Group::Report] {
-                let _ = writeln!(out, "{}", heading(group));
-                for rule in rules.rules().iter().filter(|r| r.group == group) {
-                    let _ = writeln!(out, "  {:<24} {}", rule.id, rule.name);
-                }
-                out.push('\n');
-            }
-            Ok(out)
-        }
+        Command::Rules { allow, ask } => clean::rules(&home, &var, &allow, &ask),
     }
 }
 

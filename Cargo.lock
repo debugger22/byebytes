@@ -631,6 +631,7 @@ dependencies = [
  "bb-scan",
  "bb-store",
  "serde",
+ "serde_json",
  "tempfile",
 ]
 
@@ -649,6 +650,7 @@ name = "bb-rules"
 version = "0.1.0-alpha.3"
 dependencies = [
  "serde",
+ "serde_json",
  "toml 1.2.3+spec-1.1.0",
 ]
 

@@ -552,3 +552,39 @@ fn a_newer_version_is_only_told_about() {
     ask(&["update", "--daily", "no"]);
     assert!(!s.store().settings().unwrap().updates);
 }
+
+#[test]
+fn a_rule_from_an_update_waits_for_a_person() {
+    let s = Setup::new();
+    let target = s.app().join("target");
+    let clean = s.clean(&["--yes"]);
+    let clean: Vec<&str> = clean.iter().map(String::as_str).collect();
+    let rules = || s.ok(&["rules"]);
+    assert!(!rules().contains("waits for you"));
+    s.ok(&clean);
+    assert!(!target.exists());
+
+    // As if the version before this one had looked for something else.
+    s.build();
+    let met = |reach: &str| bb_store::Met { rule: "rust-target".into(), reach: reach.into(), waits: false };
+    s.store().meet(&[met(r#"{"group":"look","folder":["target"]}"#)]).unwrap();
+    let text = s.ok(&clean);
+    assert!(target.exists() && text.contains("wait for you: rust-target"), "{text}");
+    assert!(rules().contains("byebytes rules --allow rust-target"));
+    s.store().save_settings(&bb_store::Settings { clean: bb_store::Every::Day, unused_days: 0, ..Default::default() }).unwrap();
+    s.ok(&["work", "clean"]);
+    assert!(target.exists(), "a schedule leaves it too");
+
+    s.ok(&["rules", "--allow", "rust-target"]);
+    assert!(!rules().contains("waits for you"));
+    s.ok(&clean);
+    assert!(!target.exists());
+
+    s.build();
+    assert!(s.ok(&["rules", "--ask", "rust-target"]).contains("only when you choose it"));
+    s.ok(&clean);
+    assert!(target.exists());
+    s.ok(&[&clean[..], &["--only", "rust-target"]].concat());
+    assert!(!target.exists(), "naming it is choosing it");
+    assert!(s.run("", &["rules", "--allow", "nonsense"]).1.contains("no rule called nonsense"));
+}

@@ -17,6 +17,7 @@ bb-rules.workspace = true
 bb-scan.workspace = true
 bb-store.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

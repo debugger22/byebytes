@@ -226,6 +226,7 @@ impl Shell {
                     settings.ask.extend(rules.iter().cloned());
                 }
                 store.save_settings(&settings)?;
+                store.stop_waiting(&rules)?;
                 for rule in rules {
                     let keep = Keep::Rule(rule);
                     if mode == Mode::Never {

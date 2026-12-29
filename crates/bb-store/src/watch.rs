@@ -40,7 +40,8 @@ pub struct Settings {
     pub warn_dropping: bool,
     /// Folders to scan. Empty means the home folder.
     pub folders: Vec<PathBuf>,
-    /// Rules that wait for a person. Nothing they find goes by itself.
+    /// Rules that wait for a person. Nothing they find goes by itself. When read, it also has the
+    /// rules that an update brought and nobody has decided about.
     pub ask: Vec<String>,
     /// Look once a day whether a newer version is out.
     pub updates: bool,
@@ -125,7 +126,14 @@ fn count(r: &Row<'_>, name: &str) -> rusqlite::Result<u64> {
 impl Store {
     pub fn settings(&self) -> Result<Settings> {
         let found: Option<String> = self.db.query_row("SELECT value FROM settings", [], |r| r.get(0)).optional()?;
-        Ok(found.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default())
+        let mut settings: Settings = found.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        // These are kept apart, so that a window which was open during an update cannot lose them.
+        for rule in self.waiting()? {
+            if !settings.ask.contains(&rule) {
+                settings.ask.push(rule);
+            }
+        }
+        Ok(settings)
     }
 
     pub fn save_settings(&self, settings: &Settings) -> Result<()> {

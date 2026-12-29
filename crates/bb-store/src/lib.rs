@@ -5,6 +5,7 @@
 
 mod asleep;
 mod due;
+mod met;
 mod newest;
 mod stats;
 mod watch;
@@ -18,6 +19,7 @@ use std::{
 
 pub use asleep::Asleep;
 pub use due::{last_due, next_cleanup, next_due};
+pub use met::Met;
 pub use newest::page;
 pub use stats::{Cleanup, Records, Removed, Table, ask, export};
 pub use watch::{Alert, AlertKind, Every, Found, Scan, Settings};
@@ -238,6 +240,7 @@ const FORMATS: &[&str] = &[
 ",
     "
     CREATE TABLE newest (id INTEGER PRIMARY KEY CHECK (id = 1), version TEXT NOT NULL) STRICT;
+    CREATE TABLE met (rule TEXT PRIMARY KEY, reach TEXT NOT NULL, waits INTEGER NOT NULL) STRICT;
 ",
 ];
 

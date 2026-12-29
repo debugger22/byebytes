@@ -23,6 +23,7 @@ restore = "cargo build"            # shown to people, never run
 - **`made_by`** names programs that make it again. A "rebuild" item is offered in one click only if one of them is installed.
 - **`wake`** says how a person who wakes a sleeping project gets it back: the lockfile to look for, and the package manager to run. Only names on a short list in the code can be used, no shell reads them, and people see them first.
 - **`tool_only`** is for things whose own tool keeps a list of them, such as simulators. Byebytes shows them and never moves them itself.
+- **A rule that is new, or goes further than it did, waits after an update** until its user allows it. The app works that out by itself, by comparing with what the rule could reach before. Making a rule stricter does not make it wait.
 - **`report`** means the size is shown and nothing is ever removed.
 
 ## Tests

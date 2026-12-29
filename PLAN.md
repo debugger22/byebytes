@@ -119,7 +119,7 @@ restore = "cargo build"            # shown to people, never run
 
 - **Matching:** exact names, and `*` for any characters. There is no regex, so no pattern can hang a scan.
 - **Checked when built and tested:** a rule without two kinds of evidence, or one that names a protected folder, is refused.
-- **New or widened rules only report** after an update, until you turn them on. An update never starts cleaning something new by itself.
+- **New or widened rules wait** after an update, until you allow them. Schedules, notifications and `clean --yes` leave out what they find. An update never starts cleaning something new by itself.
 - **Fixing a bad rule means a new release,** so releases have to be quick to make and easy to install.
 - **Every rule ships with test folders.** Each piece of evidence is taken away in turn, and the match must stop. Known look-alikes must never match.
 

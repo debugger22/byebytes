@@ -21,7 +21,7 @@ The `.zip` and `.tar.gz` files hold the same programs without an installer.
 
 Byebytes tells you when a newer version is out, in the window and in the menu of its icon. It never downloads or installs one by itself. To update, install the new version over the old one. The background agent notices, and starts again as the new version within a few minutes.
 
-New rules come only with a new version. They never clean anything by themselves until you have seen what they find.
+New rules come only with a new version. A rule that is new, or finds more than before, waits until you allow it: on the Keep page, or with `byebytes rules --allow <rule>`. Until then, no schedule, notification or `--yes` touches what it finds.
 
 `byebytes update` looks now, and `byebytes update --daily no` stops the daily look.
 

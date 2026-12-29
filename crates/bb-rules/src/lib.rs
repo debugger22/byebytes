@@ -4,6 +4,10 @@
 //! never runs anything. `RuleSet::parse` refuses a rule that relies on a folder's name alone. The
 //! only programs a rule can name are package managers, for a person who wakes a project.
 
+mod reach;
+
+pub use reach::Reach;
+
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -51,7 +55,7 @@ const INSTALLERS: &[&str] =
 
 /// What a match means when Git says nothing about the folder itself, because there is no repo, or
 /// because it ignores the whole project. Then it may be something that was downloaded as it is.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WithoutGit {
     /// The same. Only the tool itself, on this computer, leaves what `contains` asks for.

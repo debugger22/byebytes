@@ -96,7 +96,55 @@ pub fn open(home: &Path, var: Var<'_>) -> Result<Engine, String> {
     // Without a folder of its own, it can only remove things in the system's temporary folder.
     let only_inside = test(var, "BYEBYTES_ONLY_INSIDE").or_else(|| cfg!(debug_assertions).then(std::env::temp_dir));
     let only_inside = only_inside.map(|f| real_path(&f).unwrap_or(f));
-    Engine::open(&data(home, var), home, only_inside).map_err(|e| e.to_string())
+    let engine = Engine::open(&data(home, var), home, only_inside).map_err(|e| e.to_string())?;
+    bb_engine::meet(engine.store(), &built_in()?).map_err(|e| e.to_string())?;
+    Ok(engine)
+}
+
+pub fn built_in() -> Result<RuleSet, String> {
+    RuleSet::built_in().map_err(|e| format!("the built-in rules are broken: {e}"))
+}
+
+/// List the rules, or decide which ones may remove something without a person looking.
+pub fn rules(home: &Path, var: Var<'_>, allow: &[String], ask: &[String]) -> Result<String, String> {
+    let rules = built_in()?;
+    if let Some(bad) = allow.iter().chain(ask).find(|id| !rules.rules().iter().any(|r| r.id == **id)) {
+        return Err(format!("there is no rule called {bad}. `byebytes rules` lists them"));
+    }
+    // Only looking at the list leaves nothing behind.
+    let (mut asks, mut waiting) = (vec![], vec![]);
+    if !allow.is_empty() || !ask.is_empty() || data(home, var).join("history.db").is_file() {
+        let engine = open(home, var)?;
+        let store = engine.store();
+        let change = || {
+            if !allow.is_empty() || !ask.is_empty() {
+                let mut settings = store.settings()?;
+                settings.ask.retain(|r| !allow.contains(r) && !ask.contains(r));
+                settings.ask.extend(ask.iter().cloned());
+                store.save_settings(&settings)?;
+                store.stop_waiting(&[allow, ask].concat())?;
+            }
+            Ok((store.settings()?.ask, store.waiting()?))
+        };
+        (asks, waiting) = change().map_err(|e: bb_engine::bb_store::Error| e.to_string())?;
+    }
+    let mut out = String::new();
+    for group in [Group::Rebuild, Group::Download, Group::Look, Group::Report] {
+        let _ = writeln!(out, "{}", crate::heading(group));
+        for rule in rules.rules().iter().filter(|r| r.group == group) {
+            let note = match (waiting.contains(&rule.id), asks.contains(&rule.id)) {
+                (true, _) => "  (new or changed, so it waits for you)",
+                (_, true) => "  (only when you choose it)",
+                _ => "",
+            };
+            let _ = writeln!(out, "  {:<24} {}{note}", rule.id, rule.name);
+        }
+        out.push('\n');
+    }
+    if !waiting.is_empty() {
+        let _ = writeln!(out, "Allow one with: byebytes rules --allow {}", waiting.first().map_or("", String::as_str));
+    }
+    Ok(out)
 }
 
 /// Ask a person. Without one, the answer is no.
@@ -130,6 +178,10 @@ pub fn clean(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, options: Options)
         ..Choice::default()
     };
     let mut engine = open(home, var)?;
+    // Nobody looks at the list first, so what waits for a person stays out, unless it was named.
+    let waits = options.yes && choice.rules.is_empty() && options.sleep.is_none();
+    let not_rules = if waits { engine.store().settings().map_err(|e| e.to_string())?.ask } else { vec![] };
+    let choice = Choice { not_rules, ..choice };
     let paint = Paint::for_terminal();
     let mut out = String::new();
     let expired = if options.dry_run { vec![] } else { engine.expired().map_err(|e| e.to_string())? };
@@ -157,6 +209,11 @@ pub fn clean(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, options: Options)
     };
     let plan = engine.plan(&report, &choice, scanner).map_err(|e| e.to_string())?;
     let list = describe(&plan, home, paint);
+    let left_out: std::collections::BTreeSet<&str> = report.items.iter().filter(|i| choice.not_rules.contains(&i.rule)).map(|i| i.rule.as_str()).collect();
+    if !left_out.is_empty() {
+        let names = left_out.into_iter().collect::<Vec<_>>().join(", ");
+        let _ = writeln!(out, "Left out, because they wait for you: {names}. `byebytes rules` says more.\n");
+    }
     if plan.entries.is_empty() {
         return Ok(out + &list + "Nothing to clean here.\n");
     }
