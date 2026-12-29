@@ -13,6 +13,11 @@ Byebytes finds the build files, caches, simulators and old worktrees that fill a
 
 <p align="center"><sub>The real window, with a made-up disk.</sub></p>
 
+- **Look before you clean.** Open any folder on the list to see what is in it, why it is there, and which command brings it back. Keep it, and it stays off the list.
+- **One project at a time.** See everything a project takes, from its build folder to its worktrees, and put it to sleep until you need it again.
+- **Where did it go?** Stats shows what grew since yesterday, last week or last month, and when the disk will be full. The history is a SQLite file on your computer, and you can ask it anything in SQL.
+- **Hands on the keyboard.** <kbd>⌘K</kbd>, or <kbd>Ctrl K</kbd>, goes to any page, project or kind.
+
 <p align="center"><img src="docs/images/scan.svg" width="900" alt="Example output of byebytes scan: 40.7 GB your next build makes again, 3.5 GB your tools fetch again, and which worktrees are finished"></p>
 
 <p align="center"><sub>The real output, with sample folders.</sub></p>
