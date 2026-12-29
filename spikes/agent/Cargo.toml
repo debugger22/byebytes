@@ -3,6 +3,7 @@ name = "spike-agent"
 version = "0.0.0"
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 png = "0.18"
