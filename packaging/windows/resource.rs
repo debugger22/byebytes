@@ -6,6 +6,8 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows") {
         let mut resource = winresource::WindowsResource::new();
         resource.set_icon("../../assets/icons/byebytes.ico").set("ProductName", "Byebytes").set("FileDescription", NAME);
-        resource.compile().expect("the Windows icon could not be added");
+        if let Err(e) = resource.compile() {
+            println!("cargo::error=the Windows icon could not be added: {e}");
+        }
     }
 }
