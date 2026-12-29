@@ -668,6 +668,7 @@ dependencies = [
 name = "bb-store"
 version = "0.1.0-alpha.3"
 dependencies = [
+ "jiff 1.1.1",
  "rusqlite",
  "serde",
  "serde_json",

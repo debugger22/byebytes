@@ -4,13 +4,14 @@
 
 mod common;
 
-use bb_store::{Every, Keep, Kept, Until};
+use bb_store::{Every, Keep, Kept, Settings, Until, next_cleanup, now};
 use byebytes_app::{
     control::Follow,
     shell::{Env, Page, Phase, Shell},
 };
 use common::DAY;
-use gpui::{Entity, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext, px, size};
+use gpui::{Context, Entity, KeyUpEvent, Keystroke, Pixels, Size, TestAppContext, VisualTestContext, Window, px, size};
+use jiff::tz::TimeZone;
 use serde_json::Value;
 use std::{
     collections::HashSet,
@@ -39,9 +40,13 @@ struct Node {
 
 impl<'a> Screen<'a> {
     fn open(env: Env, cx: &'a mut TestAppContext) -> Self {
+        Self::show(cx, size(px(1280.), px(HIGH)), |window, cx| Shell::new(env, window, cx))
+    }
+
+    fn show(cx: &'a mut TestAppContext, size: Size<Pixels>, shell: impl FnOnce(&mut Window, &mut Context<Shell>) -> Shell) -> Self {
         cx.update(byebytes_app::prepare);
-        let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(env, window, cx));
-        cx.simulate_resize(size(px(1280.), px(HIGH)));
+        let (shell, cx) = cx.add_window_view(shell);
+        cx.simulate_resize(size);
         cx.simulate_accessibility_activation();
         let mut screen = Self { shell, cx };
         screen.settle();
@@ -79,11 +84,13 @@ impl<'a> Screen<'a> {
 
     /// Whether anything on the screen says this.
     fn says(&mut self, text: &str) -> bool {
+        let text = &as_here(text);
         self.tree().1.iter().any(|n| n.label.contains(text))
     }
 
     #[track_caller]
     fn must_say(&mut self, text: &str) {
+        let text = &as_here(text);
         let all: Vec<String> = self.tree().1.into_iter().map(|n| n.label).filter(|l| !l.is_empty()).collect();
         assert!(all.iter().any(|l| l.contains(text)), "nothing says {text:?}: {all:#?}");
     }
@@ -126,6 +133,11 @@ impl<'a> Screen<'a> {
     fn going(&mut self) -> u64 {
         self.shell.read_with(self.cx, |s, _| s.model.sum.going)
     }
+}
+
+/// Paths are shown the way the system writes them.
+fn as_here(text: &str) -> String {
+    if text.starts_with("~/") { text.replace('/', std::path::MAIN_SEPARATOR_STR) } else { text.to_owned() }
 }
 
 fn main_key(key: &str) -> String {
@@ -273,6 +285,27 @@ fn the_schedule_is_saved(cx: &mut TestAppContext) {
     screen.use_control("Off, Only by hand");
     assert_eq!(settings().clean, Every::Off);
     screen.must_say("Only when you ask.");
+}
+
+#[gpui::test]
+fn the_panel_can_skip_the_next_cleanup(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let env = common::made_up_computer(temp.path(), true);
+    let store = env.store().unwrap();
+    let settings = Settings { clean: Every::Week, ..store.settings().unwrap() };
+    store.save_settings(&settings).unwrap();
+    let next = || next_cleanup(&settings, store.mark("skip").unwrap(), now(), &TimeZone::system()).unwrap();
+    let first = next();
+    let mut screen = Screen::show(cx, byebytes_app::start::PANEL, |window, cx| Shell::panel(env.clone(), window, cx));
+    screen.must_say("157 GB can go.");
+    screen.must_say("Next cleanup: Sunday");
+    for label in ["Clean 157 GB", "Skip this one", "Open Byebytes", "Settings"] {
+        screen.tab_to(label);
+        let at = screen.cx.update(|_, cx| cx.global::<Follow>().at);
+        assert!(at.bottom() <= byebytes_app::start::PANEL.height, "{label} is out of sight at {at:?}");
+    }
+    screen.use_control("Skip this one");
+    assert!(next() - first >= 6 * DAY, "{first} {}", next());
 }
 
 #[gpui::test]

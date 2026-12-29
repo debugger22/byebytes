@@ -1,4 +1,4 @@
-//! Notifications with one button, on each system.
+//! Notifications with buttons, on each system.
 
 use crate::Event;
 use std::sync::{OnceLock, mpsc::Sender};
@@ -11,32 +11,78 @@ pub fn prepare(send: &Sender<Event>) {
     system::prepare();
 }
 
-/// Show a notification. With an `alert` number, the answer comes back as an event.
-pub fn show(alert: Option<i64>, title: &str, body: &str, button: Option<&str>) {
-    system::show(alert, title, body, button);
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Answer {
+    Clean,
+    /// "Look inside", or a click on the notification itself.
+    Look,
+    Dismiss,
 }
 
-fn answer(alert: i64, clean: bool) {
+impl Answer {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Clean => "clean",
+            Self::Look => "look",
+            Self::Dismiss => "dismiss",
+        }
+    }
+}
+
+pub struct Note<'a> {
+    /// The answer comes back with this number.
+    pub alert: Option<i64>,
+    pub title: &'a str,
+    pub body: &'a str,
+    /// Such as "Clean 31 GB".
+    pub clean: Option<&'a str>,
+    /// There is a window to look inside.
+    pub look: bool,
+}
+
+const LOOK: &str = "Look inside";
+
+pub fn show(note: Note<'_>) {
+    system::show(note);
+}
+
+fn answer(alert: Option<i64>, answer: Answer) {
     if let Some(send) = SEND.get() {
-        let _ = send.send(Event::Answer { alert, clean });
+        let _ = send.send(Event::Answer { alert, answer });
     }
 }
 
 #[cfg(target_os = "linux")]
 mod system {
+    use super::{Answer, LOOK, Note};
+
     pub fn prepare() {}
 
-    pub fn show(alert: Option<i64>, title: &str, body: &str, button: Option<&str>) {
+    pub fn show(from: Note<'_>) {
         let mut note = notify_rust::Notification::new();
-        note.appname("Byebytes").summary(title).body(body).icon("byebytes");
-        if let Some(button) = button {
-            note.action("clean", button);
+        note.appname("Byebytes").summary(from.title).body(from.body).icon("byebytes");
+        if let Some(clean) = from.clean {
+            note.action("clean", clean);
         }
+        if from.look {
+            // "default" is a click on the notification itself.
+            note.action("default", LOOK).action("look", LOOK);
+        }
+        let alert = from.alert;
         // Waiting for the answer blocks, so it gets its own thread. Without a desktop this fails,
         // and there is nobody to tell anyway.
         std::thread::spawn(move || {
-            if let (Ok(shown), Some(alert)) = (note.show(), alert) {
-                shown.wait_for_action(|action| super::answer(alert, action == "clean"));
+            if let Ok(shown) = note.show() {
+                shown.wait_for_action(|action| {
+                    super::answer(
+                        alert,
+                        match action {
+                            "clean" => Answer::Clean,
+                            "look" | "default" => Answer::Look,
+                            _ => Answer::Dismiss,
+                        },
+                    );
+                });
             }
         });
     }
@@ -44,6 +90,7 @@ mod system {
 
 #[cfg(windows)]
 mod system {
+    use super::{Answer, LOOK, Note};
     use std::process::Command;
     use tauri_winrt_notification::{Toast, ToastDismissalReason};
 
@@ -56,25 +103,27 @@ mod system {
         let _ = Command::new("reg").args(["add", &key, "/v", "DisplayName", "/d", "Byebytes", "/f"]).creation_flags(0x0800_0000).output();
     }
 
-    pub fn show(alert: Option<i64>, title: &str, body: &str, button: Option<&str>) {
-        let mut toast = Toast::new(NAME).title(title).text1(body);
-        if let Some(button) = button {
-            toast = toast.add_button(button, "clean");
+    pub fn show(note: Note<'_>) {
+        let mut toast = Toast::new(NAME).title(note.title).text1(note.body);
+        if let Some(clean) = note.clean {
+            toast = toast.add_button(clean, "clean");
         }
-        if let Some(alert) = alert {
-            toast = toast
-                .on_activated(move |action| {
-                    super::answer(alert, action.as_deref() == Some("clean"));
-                    Ok(())
-                })
-                .on_dismissed(move |why| {
-                    // One that only timed out is still in the list, and can be answered later.
-                    if matches!(why, Some(ToastDismissalReason::UserCanceled)) {
-                        super::answer(alert, false);
-                    }
-                    Ok(())
-                });
+        if note.look && note.clean.is_some() {
+            toast = toast.add_button(LOOK, "look");
         }
+        let alert = note.alert;
+        let toast = toast
+            .on_activated(move |action| {
+                super::answer(alert, if action.as_deref() == Some("clean") { Answer::Clean } else { Answer::Look });
+                Ok(())
+            })
+            .on_dismissed(move |why| {
+                // One that only timed out is still in the list, and can be answered later.
+                if matches!(why, Some(ToastDismissalReason::UserCanceled)) {
+                    super::answer(alert, Answer::Dismiss);
+                }
+                Ok(())
+            });
         let _ = toast.show();
     }
 }
@@ -82,6 +131,7 @@ mod system {
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
 mod system {
+    use super::{Answer, LOOK, Note};
     use block2::{DynBlock, RcBlock};
     use objc2::{
         AnyThread, define_class, msg_send,
@@ -108,9 +158,17 @@ mod system {
             #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
             fn did_receive(&self, _: &UNUserNotificationCenter, response: &UNNotificationResponse, done: &DynBlock<dyn Fn()>) {
                 let id = response.notification().request().identifier().to_string();
-                if let Some(alert) = id.strip_prefix("alert-").and_then(|n| n.parse().ok()) {
-                    super::answer(alert, response.actionIdentifier().to_string() == "clean");
-                }
+                let alert = id.strip_prefix("alert-").and_then(|n| n.parse().ok());
+                let action = response.actionIdentifier().to_string();
+                super::answer(
+                    alert,
+                    match action.as_str() {
+                        "clean" => Answer::Clean,
+                        // Anything else but dismissing it is a click on the notification itself.
+                        other if other.ends_with("DismissActionIdentifier") => Answer::Dismiss,
+                        _ => Answer::Look,
+                    },
+                );
                 done.call(());
             }
         }
@@ -131,28 +189,30 @@ mod system {
         std::mem::forget(delegate);
     }
 
-    pub fn show(alert: Option<i64>, title: &str, body: &str, button: Option<&str>) {
+    pub fn show(note: Note<'_>) {
         let Some(center) = center() else { return };
         let content = UNMutableNotificationContent::new();
-        content.setTitle(&NSString::from_str(title));
-        content.setBody(&NSString::from_str(body));
-        if let Some(button) = button {
-            let clean = UNNotificationAction::actionWithIdentifier_title_options(
-                ns_string!("clean"),
-                &NSString::from_str(button),
-                UNNotificationActionOptions::empty(),
-            );
+        content.setTitle(&NSString::from_str(note.title));
+        content.setBody(&NSString::from_str(note.body));
+        if let Some(clean) = note.clean {
+            let button = |id: &NSString, text: &str| {
+                UNNotificationAction::actionWithIdentifier_title_options(id, &NSString::from_str(text), UNNotificationActionOptions::empty())
+            };
+            let mut buttons = vec![button(ns_string!("clean"), clean)];
+            if note.look {
+                buttons.push(button(ns_string!("look"), LOOK));
+            }
             // Dismissing it counts as an answer too.
             let kind = UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
                 ns_string!("offer"),
-                &NSArray::from_retained_slice(&[clean]),
+                &NSArray::from_retained_slice(&buttons),
                 &NSArray::new(),
                 UNNotificationCategoryOptions::CustomDismissAction,
             );
             center.setNotificationCategories(&NSSet::from_retained_slice(&[kind]));
             content.setCategoryIdentifier(ns_string!("offer"));
         }
-        let id = alert.map_or_else(|| "result".to_owned(), |a| format!("alert-{a}"));
+        let id = note.alert.map_or_else(|| "result".to_owned(), |a| format!("alert-{a}"));
         let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(&id), &content, None);
         // The first time, macOS asks whether Byebytes may show notifications.
         let options = UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound;

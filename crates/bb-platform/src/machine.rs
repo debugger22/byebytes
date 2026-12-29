@@ -151,6 +151,31 @@ fn idle() -> Option<u64> {
     None
 }
 
+/// Whether the person asked the system for less movement on the screen. It may start another program
+/// to find out, so ask on a thread where that is fine.
+pub fn less_motion() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
+        let mut moves: i32 = 1;
+        // SAFETY: this question writes one BOOL, which is what the pointer has room for.
+        unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut moves).cast(), 0) != 0 && moves == 0 }
+    }
+    #[cfg(unix)]
+    {
+        let says = |program: &str, args: &[&str], answer: &str| {
+            let told = std::process::Command::new(program).args(args).stderr(std::process::Stdio::null()).output();
+            told.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == answer)
+        };
+        if cfg!(target_os = "macos") {
+            says("/usr/bin/defaults", &["read", "com.apple.universalaccess", "reduceMotion"], "1")
+        } else {
+            says("gsettings", &["get", "org.gnome.desktop.interface", "enable-animations"], "false")
+                || says("kreadconfig6", &["--group", "KDE", "--key", "AnimationDurationFactor"], "0")
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

@@ -16,16 +16,23 @@ pub mod model;
 mod pages;
 mod parts;
 pub mod shell;
+pub mod start;
 mod stats;
 pub mod theme;
 mod words;
 pub mod work;
 
-use gpui::{App, Bounds, Menu, MenuItem, OsAction, Task, TitlebarOptions, WindowBounds, WindowHandle, WindowOptions, point, prelude::*, px, size};
-use shell::{Env, Shell};
+use gpui::{App, Menu, MenuItem, OsAction};
+pub use start::open;
 
 /// Fonts, keys and menus. Once for the whole app.
 pub fn prepare(cx: &mut App) {
+    let motion = cx.background_executor().spawn(async { bb_platform::less_motion() });
+    cx.spawn(async move |cx| {
+        let less = motion.await;
+        cx.update(|cx| cx.set_reduce_motion(less));
+    })
+    .detach();
     theme::add_fonts(cx);
     cx.default_global::<control::Follow>();
     cx.bind_keys(shell::keys());
@@ -53,22 +60,4 @@ pub fn prepare(cx: &mut App) {
         ]),
         Menu::new("Window").items([MenuItem::action("Close", shell::CloseWindow)]),
     ]);
-}
-
-pub fn open(env: Env, wide: f32, high: f32, cx: &mut App) -> Task<Result<WindowHandle<Shell>, String>> {
-    let bounds = Bounds::centered(None, size(px(wide), px(high)), cx);
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(980.), px(620.))),
-        titlebar: Some(TitlebarOptions {
-            title: Some("Byebytes".into()),
-            // Only the Mac draws its window buttons over the app's own header.
-            appears_transparent: cfg!(target_os = "macos"),
-            traffic_light_position: Some(point(px(20.), px(20.))),
-        }),
-        app_id: Some("sh.byebytes.app".into()),
-        ..WindowOptions::default()
-    };
-    let opened = cx.open_window(options, |window, cx| cx.new(|cx| Shell::new(env, window, cx)));
-    cx.spawn(async move |_| opened.await.map_err(|e| e.to_string()))
 }

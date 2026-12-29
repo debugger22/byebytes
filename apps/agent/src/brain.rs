@@ -2,8 +2,8 @@
 //! through a whole month in a moment.
 
 use bb_platform::Machine;
-use bb_store::{Alert, AlertKind, Every, Settings};
-use jiff::{Timestamp, ToSpan, ZonedDateTime, civil::Weekday, tz::TimeZone};
+use bb_store::{Alert, AlertKind, Every, Settings, last_due};
+use jiff::tz::TimeZone;
 
 pub const HOUR: u64 = 60 * 60;
 pub const DAY: u64 = 24 * HOUR;
@@ -52,6 +52,8 @@ pub struct Known {
     /// The most that was free in the last hour, and since the last warning about low space.
     pub most_in_hour: u64,
     pub most_since_low: u64,
+    /// A cleanup that someone chose to skip, by the time it was due.
+    pub skipped: Option<u64>,
     /// Notifications of the last 90 days, oldest first.
     pub alerts: Vec<Alert>,
 }
@@ -59,36 +61,6 @@ pub struct Known {
 /// Below this, the disk counts as almost full.
 pub fn low_limit(total: u64) -> u64 {
     (total / 10).min(25 * GB)
-}
-
-/// The last moment a cleanup was due, up to now.
-pub fn last_due(every: Every, hour: u8, now: u64, zone: &TimeZone) -> Option<u64> {
-    due(every, hour, now, zone, false)
-}
-
-/// The next moment a cleanup is due, after now.
-pub fn next_due(every: Every, hour: u8, now: u64, zone: &TimeZone) -> Option<u64> {
-    due(every, hour, now, zone, true)
-}
-
-fn due(every: Every, hour: u8, now: u64, zone: &TimeZone, next: bool) -> Option<u64> {
-    let now = Timestamp::from_second(i64::try_from(now).ok()?).ok()?;
-    let today = now.to_zoned_datetime(zone.clone()).date();
-    let is_day = |date: jiff::civil::Date| match every {
-        Every::Off => false,
-        Every::Day => true,
-        Every::Week => date.weekday() == Weekday::Sunday,
-        Every::Month => date.weekday() == Weekday::Sunday && date.saturating_add(7.days()).month() != date.month(),
-    };
-    // The last Sundays of two months are at most five weeks apart.
-    (0..=36)
-        .filter_map(|days| if next { today.checked_add(days.days()) } else { today.checked_sub(days.days()) }.ok())
-        .filter(|date| is_day(*date))
-        // An hour that does not exist that day, because the clocks changed, moves to the next one.
-        .filter_map(|date| date.at(hour.min(23) as i8, 0, 0, 0).to_zoned_datetime(zone.clone()).ok())
-        .map(|z: ZonedDateTime| z.timestamp())
-        .find(|t| if next { *t > now } else { *t <= now })
-        .and_then(|t| u64::try_from(t.as_second()).ok())
 }
 
 impl Known {
@@ -124,7 +96,7 @@ pub fn decide(k: &Known, zone: &TimeZone) -> Option<Do> {
         return Some(Do::EndHolds);
     }
     if let Some(due) = last_due(s.clean, s.hour, k.now, zone) {
-        let done = k.cleaned.is_some_and(|t| t >= due && t <= k.now + HOUR);
+        let done = k.skipped == Some(due) || k.cleaned.is_some_and(|t| t >= due && t <= k.now + HOUR);
         // Choosing "weekly" on a Monday must not clean at once for the Sunday before.
         let chosen_after = k.settings_changed.is_some_and(|t| t > due);
         // It waits for a quiet moment, but not for ever.
@@ -184,6 +156,7 @@ fn tell(k: &Known) -> Option<AlertKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jiff::ZonedDateTime;
 
     fn at(text: &str) -> u64 {
         text.parse::<ZonedDateTime>().unwrap().timestamp().as_second() as u64
@@ -199,6 +172,7 @@ mod tests {
             settings_changed: None,
             scan: Some((now, 40_000)),
             cleaned: None,
+            skipped: None,
             tried_scan: None,
             tried_clean: None,
             tried_room: None,
@@ -212,31 +186,6 @@ mod tests {
     }
 
     #[test]
-    fn due_times() {
-        let zone = TimeZone::get("America/New_York").unwrap();
-        // 2026-12-29 is a Tuesday.
-        let now = at("2026-12-29T08:00[America/New_York]");
-        for (every, last, next) in [
-            (Every::Day, "2026-12-28T09:00[America/New_York]", "2026-12-29T09:00[America/New_York]"),
-            (Every::Week, "2026-12-27T09:00[America/New_York]", "2027-01-03T09:00[America/New_York]"),
-            (Every::Month, "2026-12-27T09:00[America/New_York]", "2027-01-31T09:00[America/New_York]"),
-        ] {
-            assert_eq!(last_due(every, 9, now, &zone), Some(at(last)), "{every:?}");
-            assert_eq!(next_due(every, 9, now, &zone), Some(at(next)), "{every:?}");
-        }
-        assert_eq!(last_due(Every::Off, 9, now, &zone), None);
-        // On 14 March 2027 there is no 2 o'clock.
-        let spring = at("2027-03-14T12:00[America/New_York]");
-        assert_eq!(last_due(Every::Day, 2, spring, &zone), Some(at("2027-03-14T03:00[America/New_York]")));
-        for day in 0..800 {
-            let now = now + day * DAY + 1234;
-            for every in [Every::Day, Every::Week, Every::Month] {
-                assert!(last_due(every, 2, now, &zone).unwrap() <= now && next_due(every, 2, now, &zone).unwrap() > now);
-            }
-        }
-    }
-
-    #[test]
     fn a_new_schedule_does_not_clean_for_the_past() {
         let now = at("2026-12-29T12:00[UTC]");
         let settings = Settings { clean: Every::Week, ..Settings::default() };
@@ -246,6 +195,17 @@ mod tests {
         assert_eq!(decide(&k, &TimeZone::UTC), Some(Do::Clean));
         k.machine.busy = true;
         assert_eq!(decide(&k, &TimeZone::UTC), None);
+    }
+
+    #[test]
+    fn a_skipped_cleanup_does_not_happen_later() {
+        let now = at("2026-12-29T12:00[UTC]");
+        let settings = Settings { clean: Every::Week, ..Settings::default() };
+        let sunday = last_due(Every::Week, settings.hour, now, &TimeZone::UTC).unwrap();
+        let mut k = Known { settings, skipped: Some(sunday), ..known(now) };
+        assert_eq!(decide(&k, &TimeZone::UTC), None);
+        k.skipped = Some(sunday - 7 * DAY);
+        assert_eq!(decide(&k, &TimeZone::UTC), Some(Do::Clean));
     }
 
     #[test]

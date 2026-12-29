@@ -3,6 +3,7 @@
 //! It is also the journal. A row is written, and on the disk, before the folder it describes is
 //! touched, so whatever happens next, the file says where everything is.
 
+mod due;
 mod stats;
 mod watch;
 
@@ -13,6 +14,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+pub use due::{last_due, next_cleanup, next_due};
 pub use stats::{Cleanup, Records, Removed, Table, ask, export};
 pub use watch::{Alert, AlertKind, Every, Found, Scan, Settings};
 

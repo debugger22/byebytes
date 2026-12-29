@@ -6,6 +6,7 @@
 mod brain;
 mod notify;
 mod tray;
+mod window;
 mod worker;
 
 use std::{path::PathBuf, sync::mpsc};
@@ -17,8 +18,9 @@ pub enum Event {
     Clean,
     /// Someone answered a notification.
     Answer {
-        alert: i64,
-        clean: bool,
+        /// `None` when it only told how something ended.
+        alert: Option<i64>,
+        answer: notify::Answer,
     },
     /// "Look again now" in the menu.
     Scan,
@@ -53,7 +55,8 @@ fn start() -> Result<(), String> {
     let data = test_data.unwrap_or_else(|| bb_platform::data_folder(&home, &var));
     let Some(lock) = worker::only_one(&data)? else { return Ok(()) };
     let (send, receive) = mpsc::channel();
-    let worker = worker::Worker::new(&home, &data, send.clone())?;
+    let window = window::Window::find();
+    let worker = worker::Worker::new(&home, &data, window.clone(), send.clone())?;
     let signals = send.clone();
     std::thread::spawn(move || {
         while bb_platform::wait_for_disk_signal() && signals.send(Event::Disk).is_ok() {
@@ -62,7 +65,7 @@ fn start() -> Result<(), String> {
         }
     });
     notify::prepare(&send);
-    tray::run(send, move |show| {
+    tray::run(send, window, move |show| {
         let _lock = lock;
         // If this ever ends, end the program with an error, so the system starts it again.
         let problem = worker.run(&receive, show);

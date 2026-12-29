@@ -3,7 +3,7 @@
 use crate::{
     control::{Follow, control},
     input::{Input, Typed},
-    map::{BLOCKS, Map, Place},
+    map::{BLOCKS, LEAVE, Map, Place},
     model::{Cell, Fate, From, Model, Wishes, cells},
     parts::Click,
     stats::Stats,
@@ -11,7 +11,7 @@ use crate::{
     work::{Job, News, Program, ask},
 };
 use bb_engine::{
-    bb_store::{self, Keep, Kept, Removal, Settings, Store, Table, Until, now},
+    bb_store::{self, Cleanup, Keep, Kept, Removal, Settings, Store, Table, Until, now},
     talk::{Line, Ticked},
 };
 use bb_rules::RuleSet;
@@ -106,6 +106,18 @@ impl Page {
         (Self::Schedule, "Schedule"),
         (Self::Rules, "Rules"),
     ];
+
+    /// How other programs ask for it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Clean => "clean",
+            Self::Keep => "keep",
+            Self::Worktrees => "worktrees",
+            Self::Stats => "stats",
+            Self::Schedule => "schedule",
+            Self::Rules => "rules",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -129,13 +141,22 @@ pub struct Known {
     pub settings: Settings,
     pub keeps: Vec<Kept>,
     pub held: Vec<Removal>,
+    /// The scheduled cleanup that someone chose to skip.
+    pub skipped: Option<u64>,
+    pub last: Option<Cleanup>,
 }
 
 impl Known {
     fn read(env: &Env) -> Result<Self, String> {
         let store = env.store()?;
         let text = |e: bb_store::Error| e.to_string();
-        Ok(Self { settings: store.settings().map_err(text)?, keeps: store.keeps().map_err(text)?, held: store.in_state(bb_store::State::Held).map_err(text)? })
+        Ok(Self {
+            settings: store.settings().map_err(text)?,
+            keeps: store.keeps().map_err(text)?,
+            held: store.in_state(bb_store::State::Held).map_err(text)?,
+            skipped: store.mark("skip").map_err(text)?,
+            last: store.cleanups_since(0).map_err(text)?.pop(),
+        })
     }
 
     fn wishes(&self) -> Wishes {
@@ -180,6 +201,8 @@ pub struct List {
 
 pub struct Shell {
     pub env: Env,
+    /// The small one that belongs to the icon.
+    pub is_panel: bool,
     pub theme: Theme,
     pub page: Page,
     pub inside: bool,
@@ -191,6 +214,8 @@ pub struct Shell {
     /// Free and total bytes of the disk with the home folder.
     pub disk: (u64, u64),
     pub scanned: Option<u64>,
+    /// The last scan was read, or there is none.
+    pub loaded: bool,
     pub phase: Phase,
     pub looking: Option<(u64, u64)>,
     job: Option<Job>,
@@ -256,6 +281,7 @@ impl Shell {
         let shine = !window.gpu_specs().is_some_and(|g| g.is_software_emulated || g.device_name.contains("Basic Render"));
         let mut this = Self {
             env,
+            is_panel: false,
             theme,
             page: Page::Clean,
             inside: false,
@@ -266,6 +292,7 @@ impl Shell {
             unit: 1_000_000_000,
             disk: (0, 0),
             scanned: None,
+            loaded: false,
             phase: Phase::Ready,
             looking: None,
             job: None,
@@ -302,7 +329,49 @@ impl Shell {
         this.disk = bb_platform::free_space(&this.env.home).unwrap_or((0, 0));
         this.lay_out();
         this.start(cx);
+        this.listen(window, cx);
         this
+    }
+
+    /// The small one. It goes away when someone clicks elsewhere, unless it is cleaning.
+    pub fn panel(env: Env, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::new(env, window, cx);
+        this.is_panel = true;
+        this._watch.push(cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() && !this.is_busy() {
+                cx.quit();
+            }
+        }));
+        this
+    }
+
+    /// Come to the front when Byebytes is started again.
+    fn listen(&self, window: &Window, cx: &Context<Self>) {
+        let ask = self.env.data.join(crate::start::ASK);
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                if !ask.exists() {
+                    continue;
+                }
+                let word = std::fs::read_to_string(&ask).unwrap_or_default();
+                let _ = std::fs::remove_file(&ask);
+                let shown = this.update_in(cx, |this, window, cx| {
+                    if this.is_panel {
+                        return;
+                    }
+                    if let Some((page, _)) = Page::ALL.iter().find(|(p, _)| p.word() == word) {
+                        this.go(*page, cx);
+                    }
+                    cx.activate(true);
+                    window.activate_window();
+                });
+                if shown.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
@@ -330,6 +399,7 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let read = read.await;
             let _ = this.update(cx, |this, cx| {
+                this.loaded = true;
                 match read {
                     Ok((known, model, scanned)) => {
                         this.known = known;
@@ -338,7 +408,8 @@ impl Shell {
                             this.scanned = scanned;
                             this.set_model(model, cx);
                         }
-                        if !fresh {
+                        // The panel shows what is known. The agent looks every hour anyway.
+                        if !fresh && !(this.is_panel && this.scanned.is_some()) {
                             this.look(cx);
                         }
                     }
@@ -505,12 +576,14 @@ impl Shell {
     }
 
     /// Let as many blocks go as the kind has lost by now.
-    fn blocks_leave(&mut self) {
+    fn blocks_leave(&mut self, cx: &App) {
+        // With less motion, a block is gone at once.
+        let start = if cx.reduce_motion() { Instant::now().checked_sub(Duration::from_secs_f32(LEAVE)) } else { None };
         let mut left = (*self.map.left).clone();
         for (kind, blocks) in &self.leaving {
             let gone = self.model.kinds.get(*kind).map_or(0, |k| ((k.sum.gone + self.unit / 2) / self.unit) as usize);
             for block in blocks.iter().take(gone) {
-                left.entry(*block).or_insert_with(Instant::now);
+                left.entry(*block).or_insert_with(|| start.unwrap_or_else(Instant::now));
             }
         }
         self.map.left = Rc::new(left);
@@ -550,8 +623,8 @@ impl Shell {
                 Line::Progress { folders, files } if self.looking.is_some() => self.looking = Some((folders, files)),
                 Line::Progress { .. } => {}
                 Line::Report(report) => self.new_report(*report, cx),
-                Line::Removed { path, frees } => self.went(path, frees, Fate::Gone),
-                Line::Held { path, frees } => self.went(path, frees, Fate::Held),
+                Line::Removed { path, frees } => self.went(path, frees, Fate::Gone, cx),
+                Line::Held { path, frees } => self.went(path, frees, Fate::Held, cx),
                 Line::Left { path, reason } => {
                     if let Phase::Cleaning(done) = &mut self.phase {
                         done.left.push((path, reason));
@@ -574,7 +647,7 @@ impl Shell {
         }
     }
 
-    fn went(&mut self, path: PathBuf, frees: u64, fate: Fate) {
+    fn went(&mut self, path: PathBuf, frees: u64, fate: Fate, cx: &App) {
         if let Phase::Cleaning(done) = &mut self.phase {
             if fate == Fate::Held {
                 done.held += frees
@@ -585,7 +658,7 @@ impl Shell {
             let one = HashMap::from([(path.clone(), fate)]);
             self.model.set_fate(&one);
             self.fates.insert(path, fate);
-            self.blocks_leave();
+            self.blocks_leave(cx);
         }
     }
 
@@ -917,7 +990,7 @@ impl Shell {
     fn backdrop(&self) -> impl IntoElement {
         let t = self.theme;
         let hot = match &self.phase {
-            _ if !matches!(self.page, Page::Clean | Page::Keep) => 0.0,
+            _ if self.is_panel || !matches!(self.page, Page::Clean | Page::Keep) => 0.0,
             Phase::Ready => 1.0,
             Phase::Done(_) => 0.0,
             Phase::Cleaning(_) => {
@@ -989,6 +1062,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let page = match self.page {
+            _ if self.is_panel => self.panel_page(cx).into_any_element(),
             Page::Clean if self.inside => self.inside_page(window, cx).into_any_element(),
             Page::Clean => self.clean_page(window, cx).into_any_element(),
             Page::Keep => self.keep_page(cx).into_any_element(),
@@ -1007,6 +1081,9 @@ impl Render for Shell {
             .on_action(cx.listener(|_, _: &NextStop, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &LastStop, window, cx| window.focus_prev(cx)))
             .on_action(cx.listener(|this, _: &Back, _, cx| {
+                if this.is_panel && !this.is_busy() {
+                    cx.quit();
+                }
                 this.problem = None;
                 this.inside = false;
                 cx.notify();
@@ -1036,7 +1113,8 @@ impl Render for Shell {
             .text_size(px(15.))
             .line_height(px(22.))
             .child(self.backdrop())
-            .child(self.header(cx))
+            .when(self.is_panel, |d| d.rounded(px(14.)).overflow_hidden().border_1().border_color(t.line))
+            .when(!self.is_panel, |d| d.child(self.header(cx)))
             .children(self.problem.clone().map(|text| self.trouble(text, cx)))
             .child(div().relative().flex_1().min_h_0().w_full().child(page))
     }

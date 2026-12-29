@@ -9,38 +9,31 @@ use crate::{
     stats::Stats,
     words::size,
 };
-use bb_engine::bb_store::{Every, Settings};
+use bb_engine::bb_store::{Every, Settings, next_cleanup};
 use bb_rules::Group;
 use gpui::{Context, FontWeight, IntoElement, Role, SharedString, Toggled, div, prelude::*, px};
-use jiff::{ToSpan, ZonedDateTime, civil::Weekday};
+use jiff::{Timestamp, ToSpan, ZonedDateTime};
 
 const GB: u64 = 1_000_000_000;
 
-/// Whether a cleanup is due on a day.
-fn is_due(day: &ZonedDateTime, every: Every) -> bool {
-    match every {
-        Every::Off => false,
-        Every::Day => true,
-        Every::Week => day.weekday() == Weekday::Sunday,
-        Every::Month => day.weekday() == Weekday::Sunday && day.checked_add(7.days()).is_ok_and(|next| next.month() != day.month()),
-    }
-}
-
 /// Five weeks from this Monday: each day, and what a cleanup on it would remove.
-fn weeks(today: &ZonedDateTime, settings: &Settings, ready: u64, a_day: u64) -> Vec<(ZonedDateTime, Option<u64>)> {
-    let back = i64::from(today.weekday().to_monday_zero_offset());
-    let Ok(monday) = today.start_of_day().and_then(|d| d.checked_sub(back.days())) else { return vec![] };
+fn weeks(now: &ZonedDateTime, settings: &Settings, skipped: Option<u64>, ready: u64, a_day: u64) -> Vec<(ZonedDateTime, Option<u64>)> {
+    let back = i64::from(now.weekday().to_monday_zero_offset());
+    let Ok(monday) = now.start_of_day().and_then(|d| d.checked_sub(back.days())) else { return vec![] };
+    let seconds = |t: &ZonedDateTime| u64::try_from(t.timestamp().as_second()).unwrap_or(0);
+    let next = |time: u64| next_cleanup(settings, skipped, time, now.time_zone()).and_then(|t| Timestamp::from_second(i64::try_from(t).ok()?).ok());
+    let mut due = next(seconds(now)).map(|t| t.to_zoned_datetime(now.time_zone().clone()));
     let (mut waiting, mut days) = (ready, vec![]);
     for i in 0..35i64 {
         let Ok(day) = monday.checked_add(i.days()) else { break };
-        let late = i == back && u8::try_from(today.hour()).unwrap_or(0) >= settings.hour;
         if i > back {
             waiting += a_day;
         }
-        let due = i >= back && !late && is_due(&day, settings.clean);
-        days.push((day, due.then_some(waiting)));
-        if due {
+        let today = due.take_if(|d| d.date() == day.date());
+        days.push((day, today.is_some().then_some(waiting)));
+        if let Some(done) = today {
             waiting = 0;
+            due = next(seconds(&done)).map(|t| t.to_zoned_datetime(now.time_zone().clone()));
         }
     }
     days
@@ -236,7 +229,7 @@ impl Shell {
         let t = &self.theme;
         let today = ZonedDateTime::now();
         let (ready, a_day) = expected(&self.model, self.stats.as_deref(), &self.known.settings);
-        let days = weeks(&today, &self.known.settings, ready, a_day);
+        let days = weeks(&today, &self.known.settings, self.known.skipped, ready, a_day);
         let names = div().flex().gap(px(6.)).children(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(|d| quiet(d, t).flex_1().text_size(px(14.))));
         let rows = days.chunks(7).enumerate().map(|(w, week)| {
             div().flex().gap(px(6.)).children(week.iter().enumerate().map(|(d, (day, due))| {
@@ -287,11 +280,15 @@ mod tests {
     use super::*;
 
     fn due(every: Every, now: &str) -> Vec<(String, u64)> {
+        due_without(None, every, now)
+    }
+
+    fn due_without(skipped: Option<u64>, every: Every, now: &str) -> Vec<(String, u64)> {
         let today: ZonedDateTime = now.parse().unwrap();
         let settings = Settings { clean: every, hour: 9, ..Settings::default() };
-        let days = weeks(&today, &settings, 10, 1);
+        let days = weeks(&today, &settings, skipped, 10, 1);
         assert_eq!(days.len(), 35);
-        assert_eq!(days[0].0.weekday(), Weekday::Monday);
+        assert_eq!(days[0].0.weekday(), jiff::civil::Weekday::Monday);
         days.into_iter().filter_map(|(d, due)| due.map(|b| (d.strftime("%m-%d").to_string(), b))).collect()
     }
 
@@ -300,6 +297,9 @@ mod tests {
         let now = "2026-12-29T17:00:00+05:30[Asia/Kolkata]";
         let weekly = due(Every::Week, now);
         assert_eq!(weekly, [("01-03", 15), ("01-10", 7), ("01-17", 7), ("01-24", 7), ("01-31", 7)].map(|(d, b)| (d.to_owned(), b)));
+        // Skipping this Sunday leaves more for the next.
+        let sunday: ZonedDateTime = "2027-01-03T09:00:00+05:30[Asia/Kolkata]".parse().unwrap();
+        assert_eq!(due_without(Some(sunday.timestamp().as_second() as u64), Every::Week, now)[0], ("01-10".to_owned(), 22));
         assert_eq!(due(Every::Month, now), [("01-31".to_owned(), 43)]);
         // Nine o'clock is over, so today is not one of them.
         assert_eq!(due(Every::Day, now).len(), 33);

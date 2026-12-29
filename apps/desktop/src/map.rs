@@ -11,7 +11,7 @@ use std::{cell::Cell as Slot, collections::HashMap, rc::Rc, time::Instant};
 /// The most blocks a map has.
 pub const BLOCKS: usize = 512;
 /// How long one block takes to leave.
-const LEAVE: f32 = 0.55;
+pub const LEAVE: f32 = 0.55;
 
 /// Where the map was drawn last, to tell which block the pointer is on.
 pub type Place = Rc<Slot<Bounds<Pixels>>>;

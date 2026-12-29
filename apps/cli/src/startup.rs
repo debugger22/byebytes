@@ -85,9 +85,10 @@ mod system {
     pub fn turn_on(home: &Path, program: &Path) -> Result<(), String> {
         let path = program.to_str().ok_or("the program is in a folder whose name is not valid text")?;
         // Systemd gives % and $ a meaning of their own.
+        // Ending the agent must not end a cleanup or the window it started, hence KillMode.
         let path = path.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%").replace('$', "$$");
         let text = format!(
-            "[Unit]\nDescription=Byebytes background agent\n\n[Service]\nExecStart=\"{path}\"\nRestart=on-failure\nRestartSec=60\n\n[Install]\nWantedBy=default.target\n"
+            "[Unit]\nDescription=Byebytes background agent\n\n[Service]\nExecStart=\"{path}\"\nRestart=on-failure\nRestartSec=60\nKillMode=process\n\n[Install]\nWantedBy=default.target\n"
         );
         let file = file(home);
         let problem = |e: std::io::Error| format!("{}: {e}", file.display());

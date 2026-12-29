@@ -31,7 +31,8 @@ fn main() {
     let env = common::made_up_computer(temp.path(), true);
     let mut cx = VisualTestAppContext::new(gpui_platform::current_platform(false));
     cx.update(prepare);
-    let window = cx.open_offscreen_window(size(px(1280.), px(860.)), |window, cx| cx.new(|cx| Shell::new(env, window, cx))).unwrap();
+    let for_window = env.clone();
+    let window = cx.open_offscreen_window(size(px(1280.), px(860.)), |window, cx| cx.new(|cx| Shell::new(for_window, window, cx))).unwrap();
 
     type Pose = fn(&mut Shell, &mut Window, &mut Context<Shell>);
     let poses: &[(&str, Pose)] = &[
@@ -97,6 +98,27 @@ fn main() {
             cx.capture_screenshot(window.into()).unwrap().save(to.join(format!("{name}-{mode}.png"))).unwrap();
             println!("{name}-{mode}");
         }
+    }
+    // The small panel of the icon in the menu bar.
+    for (theme, mode) in [(Theme::dark(), "dark"), (Theme::light(), "light")] {
+        if only.as_ref().is_some_and(|o| o != "panel") {
+            break;
+        }
+        let env = env.clone();
+        let panel = cx.open_offscreen_window(byebytes_app::start::PANEL, |window, cx| cx.new(|cx| Shell::panel(env, window, cx))).unwrap();
+        settle(&mut cx);
+        cx.update_window(panel.into(), |_, window, cx| {
+            window.root::<Shell>().flatten().unwrap().update(cx, |shell, cx| {
+                shell.problem = None;
+                shell.disk = (31 * GB, 494 * GB);
+                shell.set_theme(theme, cx);
+                shell.lay_out();
+            });
+        })
+        .unwrap();
+        settle(&mut cx);
+        cx.capture_screenshot(panel.into()).unwrap().save(to.join(format!("panel-{mode}.png"))).unwrap();
+        println!("panel-{mode}");
     }
     std::process::exit(0);
 }

@@ -3,6 +3,7 @@
 mod clean;
 mod inside;
 mod keep;
+mod panel;
 mod rules;
 mod schedule;
 mod stats;

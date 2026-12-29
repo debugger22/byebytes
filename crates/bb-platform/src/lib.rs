@@ -4,7 +4,7 @@
 
 mod machine;
 
-pub use machine::{Machine, go_background, wait_for_disk_signal};
+pub use machine::{Machine, go_background, less_motion, wait_for_disk_signal};
 
 use std::{
     ffi::OsString,

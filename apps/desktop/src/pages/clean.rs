@@ -42,6 +42,7 @@ impl Shell {
         let (free, going) = (self.disk.0, &self.model.sum);
         let space = size(free);
         match &self.phase {
+            Phase::Ready if !self.loaded => (vec![space, "free.".into()], String::new()),
             Phase::Ready if self.scanned.is_none() && self.looking.is_some() => {
                 let folders = self.looking.map_or(0, |l| l.0);
                 (vec!["Looking".into(), "around.".into()], format!("{} so far. You have {space} free.", many(folders, "folder")))

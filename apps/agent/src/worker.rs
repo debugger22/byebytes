@@ -3,7 +3,8 @@
 use crate::{
     Event, View,
     brain::{self, DAY, Do, HOUR, Known},
-    notify,
+    notify::{self, Answer, Note},
+    window::Window,
 };
 use bb_platform::{Machine, bytes};
 use bb_store::{AlertKind, Every, Found, State, Store, now};
@@ -43,6 +44,7 @@ pub struct Worker {
     home: PathBuf,
     data: PathBuf,
     program: PathBuf,
+    window: Option<Window>,
     send: Sender<Event>,
     running: Option<Job>,
     /// What one click could remove, from the last scan, and which scan that was.
@@ -60,11 +62,11 @@ pub fn only_one(data: &Path) -> Result<Option<fs::File>, String> {
 }
 
 impl Worker {
-    pub fn new(home: &Path, data: &Path, send: Sender<Event>) -> Result<Self, String> {
+    pub fn new(home: &Path, data: &Path, window: Option<Window>, send: Sender<Event>) -> Result<Self, String> {
         let store = Store::open(&data.join("history.db")).map_err(|e| e.to_string())?;
         let own = std::env::current_exe().map_err(|e| e.to_string())?;
         let program = own.with_file_name(if cfg!(windows) { "byebytes.exe" } else { "byebytes" });
-        Ok(Self { store, home: home.into(), data: data.into(), program, send, running: None, sure: (0, vec![]), sample: (0, 0) })
+        Ok(Self { store, home: home.into(), data: data.into(), program, window, send, running: None, sure: (0, vec![]), sample: (0, 0) })
     }
 
     /// Only comes back when something is so wrong that starting again is best.
@@ -150,6 +152,7 @@ impl Worker {
             settings_changed: store.mark("settings")?,
             scan: scan.map(|s| (s.time, s.took_ms)),
             cleaned: store.mark("clean-done")?,
+            skipped: store.mark("skip")?,
             tried_scan: store.mark("scan")?,
             tried_clean: store.mark("clean")?,
             tried_room: store.mark("make-room")?,
@@ -171,7 +174,7 @@ impl Worker {
         };
         let settings = self.store.settings()?;
         let zone = TimeZone::system();
-        let next = brain::next_due(settings.clean, settings.hour, now(), &zone);
+        let next = bb_store::next_cleanup(&settings, self.store.mark("skip")?, now(), &zone);
         let next = match (self.running, next) {
             (Some(Job::Scan), _) => "Looking for things to clean".into(),
             (Some(_), _) => "Cleaning".into(),
@@ -193,10 +196,14 @@ impl Worker {
                 self.store.answer_alert(alert.id, "clean")?;
                 self.start(Job::Offer(alert.id))?;
             }
-            Event::Answer { alert, clean } => {
-                self.store.answer_alert(alert, if clean { "clean" } else { "dismiss" })?;
-                if clean && self.running.is_none() {
-                    self.start(Job::Offer(alert))?;
+            Event::Answer { alert, answer } => {
+                if let Some(alert) = alert {
+                    self.store.answer_alert(alert, answer.name())?;
+                }
+                match (answer, alert) {
+                    (Answer::Clean, Some(alert)) if self.running.is_none() => self.start(Job::Offer(alert))?,
+                    (Answer::Look, _) => self.window.iter().for_each(Window::open),
+                    _ => {}
                 }
             }
             Event::Scan | Event::Clean => {}
@@ -235,7 +242,7 @@ impl Worker {
             Err(problem) => {
                 self.log(&format!("{} failed: {}", job.name(), problem.replace(&*self.home.to_string_lossy(), "~")));
                 if matches!(job, Job::Offer(_)) {
-                    notify::show(None, "Nothing was cleaned", "Byebytes could not finish. Nothing you need was removed.", None);
+                    self.say("Nothing was cleaned", "Byebytes could not finish. Nothing you need was removed.");
                 }
                 return Ok(());
             }
@@ -252,7 +259,7 @@ impl Worker {
                 1 => "One folder was in use, so it stayed.".into(),
                 n => format!("{n} folders were in use, so they stayed."),
             };
-            notify::show(None, &format!("Freed {}", bytes(number("freed"))), &left, None);
+            self.say(&format!("Freed {}", bytes(number("freed"))), &left);
         }
         Ok(())
     }
@@ -260,18 +267,24 @@ impl Worker {
     fn tell(&mut self, kind: AlertKind, known: &Known) -> bb_store::Result<()> {
         // Written down before it is shown, with exactly what the button will clean.
         let alert = self.store.add_alert(known.now, kind, &self.sure.1)?;
-        let (title, body) = words(kind, known, alert.offered);
-        let button = (alert.offered > 0).then(|| format!("Clean {}", bytes(alert.offered)));
-        notify::show(Some(alert.id), &title, &body, button.as_deref());
+        let (title, body) = words(kind, known, alert.offered, self.window.is_some());
+        let clean = (alert.offered > 0).then(|| format!("Clean {}", bytes(alert.offered)));
+        notify::show(Note { alert: Some(alert.id), title: &title, body: &body, clean: clean.as_deref(), look: self.window.is_some() });
         Ok(())
+    }
+
+    /// How something ended.
+    fn say(&self, title: &str, body: &str) {
+        notify::show(Note { alert: None, title, body, clean: None, look: self.window.is_some() });
     }
 }
 
-fn words(kind: AlertKind, known: &Known, offered: u64) -> (String, String) {
+fn words(kind: AlertKind, known: &Known, offered: u64, has_window: bool) -> (String, String) {
     let can_go = if offered > 0 {
         format!("{} can go, and all of it rebuilds itself.", bytes(offered))
     } else {
-        "No old build files are left to clean. `byebytes scan` shows what else takes space.".into()
+        let how = if has_window { "Look inside to see" } else { "`byebytes scan` shows" };
+        format!("No old build files are left to clean. {how} what else takes space.")
     };
     match kind {
         AlertKind::Low => (format!("{} left", bytes(known.free)), can_go),
