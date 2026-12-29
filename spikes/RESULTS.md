@@ -28,15 +28,21 @@ Ubuntu 22.04 on ARM64, in a container with a virtual display and no graphics car
 | How much memory does the tray program use? | Under 25 MB | **Pass with `ksni`:** 4 MB. `tray-icon` loads GTK and used 79 MB |
 | What if the desktop has no tray? | Carries on | **Pass.** It says so and keeps running |
 
-## Windows and other processors
+## Real machines on GitHub
 
-| Target | Result |
-|---|---|
-| macOS x64 | Builds, and runs through Rosetta |
-| Windows x64 and ARM64 | Passes the compiler's checks from a Mac. **Not built or run on Windows yet** |
-| Linux x64 | **Not tested yet** |
+None of these have a graphics card, so the frame rates are for drawing with the processor alone.
 
-`.github/workflows/ci.yml` builds and runs these tests on all six targets. It has not run yet.
+| System | Panel opens in | Block map |
+|---|---|---|
+| Windows x64 | 37 ms | 36 frames a second |
+| Windows ARM64 | 54 ms | 31 frames a second |
+| Linux x64 | 215 ms | 9 frames a second |
+| Linux ARM64 | 917 ms | 7 frames a second |
+| macOS x64 | 2,633 ms, first launch on a virtual Mac | 30 frames a second |
+
+GPUI builds and runs on all of them. Still to test: Windows and Linux with a real graphics card, and by a person.
+
+On Windows, GPUI reports `software only: false` for "Microsoft Basic Render Driver", which is software. The app has to check for that name.
 
 ## What this changes
 
