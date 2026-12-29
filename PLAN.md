@@ -314,7 +314,6 @@ The plan needs a few things the canvas does not show yet:
 - **What ate my disk?** in Stats, and the **space goal** on the Schedule screen
 - The **quick-cleanup notification** on each system, and its limits on the Schedule screen
 - App headings change from Funnel Display to **Funnel Sans**. In Display, the letter "b" has a spur that reads like a full stop before it
-- The Rules screen lists Unreal's `Saved` folder. That is a mistake: it can hold autosaves and settings, so it must not be cleaned
 
 ## 14. Not in the first version
 
