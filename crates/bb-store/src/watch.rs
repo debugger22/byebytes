@@ -40,6 +40,8 @@ pub struct Settings {
     pub warn_dropping: bool,
     /// Folders to scan. Empty means the home folder.
     pub folders: Vec<PathBuf>,
+    /// Rules that wait for a person. Nothing they find goes by itself.
+    pub ask: Vec<String>,
 }
 
 impl Default for Settings {
@@ -54,6 +56,7 @@ impl Default for Settings {
             warn_built_up: true,
             warn_dropping: true,
             folders: vec![],
+            ask: vec![],
         }
     }
 }

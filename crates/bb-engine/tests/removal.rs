@@ -2,7 +2,10 @@
 //! anything outside the test's own temporary folder.
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
-use bb_engine::{Choice, Engine, Error, Outcome, Plan, bb_store::Keep};
+use bb_engine::{
+    Choice, Engine, Error, Outcome, Plan,
+    bb_store::{Keep, Until},
+};
 use bb_rules::RuleSet;
 use bb_scan::{Progress, Report, Scanner, real_path};
 use std::{
@@ -198,7 +201,7 @@ fn a_hold_ends_unless_it_is_kept() {
     let Outcome::Held { id, .. } = done[0].1 else { panic!("{done:?}") };
     assert_eq!(engine.expired().unwrap().len(), 1);
     let keep = Keep::Path(app.clone());
-    engine.store().keep(&keep).unwrap();
+    engine.store().keep(&keep, Until::Forever).unwrap();
     assert!(engine.expired().unwrap().is_empty());
     assert!(matches!(engine.remove_held(id), Err(Error::Refused(_))));
     engine.store().stop_keeping(&keep).unwrap();
@@ -212,7 +215,7 @@ fn keep_always_wins() {
     let (app, other) = (s.project("app"), s.project("other"));
     let mut engine = s.engine();
     for keep in [Keep::Path(app.clone()), Keep::Path(app.join("target")), Keep::Path(app.join("target/debug"))] {
-        engine.store().keep(&keep).unwrap();
+        engine.store().keep(&keep, Until::Forever).unwrap();
         let plan = s.plan(&engine, &s.choice());
         assert_eq!(plan.kept, [app.join("target")], "{keep:?}");
         assert_eq!(plan.entries.len(), 1);
@@ -225,16 +228,52 @@ fn keep_always_wins() {
     // Kept after the plan was made.
     let plan = s.plan(&engine, &s.choice());
     assert_eq!(plan.entries.len(), 2);
-    engine.store().keep(&Keep::Path(app.clone())).unwrap();
+    engine.store().keep(&Keep::Path(app.clone()), Until::Forever).unwrap();
     for (path, outcome) in s.run(&mut engine, &plan) {
         if path.starts_with(&app) {
             assert!(skipped(&outcome).contains("Keep"));
         }
     }
     assert!(app.join("target/debug/app").exists() && !other.join("target").exists());
-    engine.store().keep(&Keep::Rule("rust-target".into())).unwrap();
+    engine.store().keep(&Keep::Rule("rust-target".into()), Until::Forever).unwrap();
     s.build(&other);
     assert!(s.plan(&engine, &s.choice()).entries.is_empty());
+}
+
+#[test]
+fn patterns_and_end_dates_are_honoured() {
+    let s = Setup::new();
+    let (app, other) = (s.project("app"), s.project("other"));
+    let mut engine = s.engine();
+    let pattern = |text: &str| bb_engine::keep::read(text, Path::new("/home/me")).unwrap();
+    engine.store().keep(&pattern("**/app/target"), Until::Forever).unwrap();
+    assert_eq!(s.plan(&engine, &s.choice()).kept, [app.join("target")]);
+    engine.store().stop_keeping(&pattern("**/app/target")).unwrap();
+
+    // It was built long before this was added, so it stays. A later build ends that.
+    let next = Keep::Path(app.join("target"));
+    engine.store().keep(&next, Until::NextBuild).unwrap();
+    assert_eq!(s.plan(&engine, &s.choice()).kept, [app.join("target")]);
+    let mut items = s.scan().items;
+    items.iter_mut().for_each(|i| i.size.changed = Some(bb_engine::bb_store::now() + 60));
+    let keeps = engine.store().keeps().unwrap();
+    assert!(items.iter().all(|i| !bb_engine::is_item_kept(&keeps, i)));
+    engine.store().stop_keeping(&next).unwrap();
+
+    // A kept file deep inside something keeps all of it.
+    write(&app.join("target/debug/data.sqlite"), "rows");
+    age(&app.join("target"), 5);
+    engine.store().keep(&pattern("**/*.sqlite"), Until::Forever).unwrap();
+    for (path, outcome) in s.clean(&mut engine, &s.choice()) {
+        if path.starts_with(&app) {
+            assert!(skipped(&outcome).contains("data.sqlite"), "{outcome:?}");
+        }
+    }
+    assert!(app.join("target/debug/data.sqlite").exists() && !other.join("target").exists());
+
+    let asked = Choice { not_rules: vec!["rust-target".into()], ..s.choice() };
+    engine.store().stop_keeping(&pattern("**/*.sqlite")).unwrap();
+    assert!(s.plan(&engine, &asked).entries.is_empty() && s.plan(&engine, &s.choice()).entries.len() == 1);
 }
 
 #[test]

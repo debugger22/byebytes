@@ -81,8 +81,11 @@ enum Command {
     },
     /// Never remove a folder, or anything one rule finds. Without a name, list what is kept
     Keep {
-        /// A folder, or the short name of a rule
+        /// A folder, a pattern such as '**/*.sqlite', or the short name of a rule
         what: Option<String>,
+        /// Only for this many days
+        #[arg(long = "for", value_name = "DAYS")]
+        days: Option<u64>,
         /// Take it off the list
         #[arg(long)]
         stop: bool,
@@ -134,7 +137,7 @@ fn run(command: Command) -> Result<String, String> {
         Command::Held => clean::held(&home, &var),
         Command::Restore { number } => clean::restore(&home, &var, number),
         Command::Drop { number, yes } => clean::drop_held(&home, &var, number, yes),
-        Command::Keep { what, stop } => clean::keep(&rules, &home, &var, what.as_deref(), stop),
+        Command::Keep { what, days, stop } => clean::keep(&rules, &home, &var, what.as_deref(), days, stop),
         Command::History => clean::history(&home, &var),
         Command::Why { folder } => why(&scanner, &folder),
         Command::Rules => {

@@ -7,13 +7,14 @@
 
 mod files;
 mod hold;
+pub mod keep;
 mod sure;
 mod users;
 
 use bb_platform::FileId;
 use bb_rules::Group;
 use bb_scan::{Item, Report, Scanner, Worktree};
-use bb_store::{Keep, NewRemoval, Removal, State, Store};
+use bb_store::{Kept, NewRemoval, Removal, State, Store};
 use std::{
     collections::HashSet,
     fmt, fs,
@@ -22,6 +23,8 @@ use std::{
 
 pub use bb_platform::data_folder;
 pub use bb_store;
+pub use keep::KEEP_FILE;
+pub use sure::used_recently;
 
 const DAY: u64 = 24 * 60 * 60;
 /// A folder that changed this recently may still be being written to.
@@ -72,6 +75,8 @@ pub struct Choice {
     pub worktrees: bool,
     /// Only these rules, or `worktree`. Empty means all.
     pub rules: Vec<String>,
+    /// Never these rules, because a person wants to be asked.
+    pub not_rules: Vec<String>,
     /// Only things in projects that nobody worked on for this many days.
     pub unused_days: u64,
     /// Only these exact folders.
@@ -93,6 +98,7 @@ impl Default for Choice {
             look: false,
             worktrees: false,
             rules: vec![],
+            not_rules: vec![],
             unused_days: 0,
             only: None,
             sure: false,
@@ -213,6 +219,11 @@ impl Engine {
         Ok(engine)
     }
 
+    /// Where the last scan is written down in full.
+    pub fn report_file(&self) -> PathBuf {
+        self.data.join("report.json")
+    }
+
     pub fn store(&self) -> &Store {
         &self.store
     }
@@ -234,7 +245,8 @@ impl Engine {
         let trees = report.worktrees.iter().filter(|w| choice.worktrees && w.finished && !w.missing);
         // Build files inside a worktree go first, so the worktree is held without them.
         for target in items.cloned().map(Target::Item).chain(trees.cloned().map(Target::Worktree)) {
-            let wanted = choice.rules.is_empty() || choice.rules.iter().any(|r| r == target.rule());
+            let named = |list: &[String]| list.iter().any(|r| r == target.rule());
+            let wanted = (choice.rules.is_empty() || named(&choice.rules)) && !named(&choice.not_rules);
             let inside = choice.inside.is_empty() || choice.inside.iter().any(|f| target.path().starts_with(f));
             let named = choice.only.as_ref().is_none_or(|only| only.contains(target.path()));
             if !wanted || !inside || !named {
@@ -309,7 +321,8 @@ impl Engine {
             return refuse("is somewhere Byebytes never touches");
         }
         self.stay_inside(path)?;
-        if is_kept(&self.store.keeps()?, &entry.target) {
+        let keeps = self.store.keeps()?;
+        if is_kept(&keeps, &entry.target) {
             return refuse("is on your Keep list");
         }
         if scanner.is_tool_only(entry.target.rule()) {
@@ -327,6 +340,11 @@ impl Engine {
         }
         if let Some(why) = sure::used_recently(path, fresh.size().changed, &self.home, plan.unused_days) {
             return refuse(why);
+        }
+        match keep::inside(&keeps, path) {
+            Ok(None) => {}
+            Ok(Some(found)) => return refuse(&format!("holds something on your Keep list: {}", found.display())),
+            Err(e) => return refuse(&format!("could not be checked against your Keep list: {}", files::explain(&e))),
         }
         if fresh.size().changed.is_some_and(|t| bb_store::now().saturating_sub(t) < JUST_NOW) {
             return refuse("changed in the last minute, so something may be using it");
@@ -486,7 +504,9 @@ impl Engine {
     }
 
     fn is_kept(&self, removal: &Removal) -> Result<bool> {
-        Ok(keeps_match(&self.store.keeps()?, &removal.what.path, &removal.what.rule, removal.what.repo.as_deref()))
+        let (keeps, what) = (self.store.keeps()?, &removal.what);
+        let inside = !matches!(keep::inside(&keeps, &removal.place), Ok(None));
+        Ok(inside || keep::covers(&keeps, &what.path, &what.rule, what.repo.as_deref(), None))
     }
 
     /// Finish or undo what an earlier run left half way. A problem with one thing never stops the
@@ -544,26 +564,19 @@ fn id_of(removal: &Removal) -> FileId {
 }
 
 /// Whether the Keep list covers something a scan found.
-pub fn is_item_kept(keeps: &[Keep], item: &Item) -> bool {
-    keeps_match(keeps, &item.path, &item.rule, None)
+pub fn is_item_kept(keeps: &[Kept], item: &Item) -> bool {
+    keep::covers(keeps, &item.path, &item.rule, None, item.size.changed)
 }
 
-fn is_kept(keeps: &[Keep], target: &Target) -> bool {
-    keeps_match(keeps, target.path(), target.rule(), target.repo())
+pub fn is_worktree_kept(keeps: &[Kept], tree: &Worktree) -> bool {
+    keep::covers(keeps, &tree.path, WORKTREE, Some(&tree.repo), tree.size.changed)
 }
 
-/// An empty file with this name keeps the folder it is in, for everyone who has the project.
-pub const KEEP_FILE: &str = ".byebyteskeep";
-
-fn keeps_match(keeps: &[Keep], path: &Path, rule: &str, repo: Option<&Path>) -> bool {
-    if path.ancestors().chain(repo.into_iter().flat_map(Path::ancestors)).any(|a| a.join(KEEP_FILE).symlink_metadata().is_ok()) {
-        return true;
+fn is_kept(keeps: &[Kept], target: &Target) -> bool {
+    match target {
+        Target::Item(item) => is_item_kept(keeps, item),
+        Target::Worktree(tree) => is_worktree_kept(keeps, tree),
     }
-    keeps.iter().any(|keep| match keep {
-        Keep::Rule(kept) => kept == rule,
-        // Keeping a project keeps its worktrees too, wherever they are.
-        Keep::Path(kept) => path.starts_with(kept) || kept.starts_with(path) || repo.is_some_and(|r| r.starts_with(kept)),
-    })
 }
 
 /// Tests stop the program dead at each step, to prove that the next start can sort it out.

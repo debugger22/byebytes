@@ -3,6 +3,7 @@
 //! It is also the journal. A row is written, and on the disk, before the folder it describes is
 //! touched, so whatever happens next, the file says where everything is.
 
+mod stats;
 mod watch;
 
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
@@ -12,6 +13,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+pub use stats::{Cleanup, Records, Removed, Table, ask};
 pub use watch::{Alert, AlertKind, Every, Found, Scan, Settings};
 
 /// Where one removal has got to.
@@ -83,6 +85,24 @@ pub enum Keep {
     Path(PathBuf),
     /// Everything one rule finds.
     Rule(String),
+    /// Everything that matches, such as `**/*.sqlite`.
+    Pattern(String),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Until {
+    Forever,
+    /// Until it changes, which means that someone built it again.
+    NextBuild,
+    Time(u64),
+}
+
+/// One line of the Keep list.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Kept {
+    pub keep: Keep,
+    pub added: u64,
+    pub until: Until,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -191,6 +211,10 @@ const FORMATS: &[&str] = &[
         PRIMARY KEY (alert, path)
     ) STRICT, WITHOUT ROWID;
     CREATE INDEX removals_by_path ON removals(path);
+",
+    "
+    -- NULL is forever, 0 is until the next build, anything else is a time.
+    ALTER TABLE keeps ADD COLUMN until INTEGER;
 ",
 ];
 
@@ -313,19 +337,38 @@ impl Store {
         })
     }
 
-    pub fn keeps(&self) -> Result<Vec<Keep>> {
-        let mut ask = self.db.prepare("SELECT kind, value FROM keeps ORDER BY kind, value")?;
-        let rows = ask.query_map([], |r| {
+    /// The Keep list, without what has ended.
+    pub fn keeps(&self) -> Result<Vec<Kept>> {
+        let mut ask = self.db.prepare("SELECT kind, value, added, until FROM keeps WHERE until IS NULL OR until = 0 OR until > ? ORDER BY kind, value")?;
+        let rows = ask.query_map([number(now())], |r| {
             let value: String = r.get(1)?;
-            Ok(if r.get::<_, String>(0)? == "rule" { Keep::Rule(value) } else { Keep::Path(value.into()) })
+            let keep = match r.get::<_, String>(0)?.as_str() {
+                "rule" => Keep::Rule(value),
+                "pattern" => Keep::Pattern(value),
+                _ => Keep::Path(value.into()),
+            };
+            let time = |n: i64| u64::try_from(n).unwrap_or(0);
+            let until = r.get::<_, Option<i64>>(3)?.map_or(Until::Forever, |t| if t == 0 { Until::NextBuild } else { Until::Time(time(t)) });
+            Ok(Kept { keep, added: time(r.get(2)?), until })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Returns whether this was new.
-    pub fn keep(&self, keep: &Keep) -> Result<bool> {
+    /// Returns whether this was new. Something already on the list gets the new end.
+    pub fn keep(&self, keep: &Keep, until: Until) -> Result<bool> {
+        let is_new = !self.keeps()?.iter().any(|k| k.keep == *keep);
         let (kind, value) = keep_text(keep)?;
-        Ok(self.db.execute("INSERT OR IGNORE INTO keeps (kind, value, added) VALUES (?, ?, ?)", params![kind, value, number(now())])? > 0)
+        let until = match until {
+            Until::Forever => None,
+            Until::NextBuild => Some(0),
+            Until::Time(t) => Some(number(t.max(1))),
+        };
+        self.db.execute(
+            "INSERT INTO keeps (kind, value, added, until) VALUES (?, ?, ?, ?)
+             ON CONFLICT (kind, value) DO UPDATE SET added = excluded.added, until = excluded.until",
+            params![kind, value, number(now()), until],
+        )?;
+        Ok(is_new)
     }
 
     /// Returns whether it was there.
@@ -339,6 +382,7 @@ fn keep_text(keep: &Keep) -> Result<(&'static str, &str)> {
     match keep {
         Keep::Path(p) => Ok(("path", text(p)?)),
         Keep::Rule(r) => Ok(("rule", r)),
+        Keep::Pattern(p) => Ok(("pattern", p)),
     }
 }
 
@@ -412,14 +456,17 @@ mod tests {
     fn keeps_are_remembered_once() {
         let temp = tempfile::tempdir().unwrap();
         let store = Store::open(&temp.path().join("history.db")).unwrap();
-        for keep in [Keep::Path("/code/app".into()), Keep::Rule("rust-target".into())] {
-            assert!(store.keep(&keep).unwrap());
-            assert!(!store.keep(&keep).unwrap());
+        for keep in [Keep::Path("/code/app".into()), Keep::Rule("rust-target".into()), Keep::Pattern("**/*.db".into())] {
+            assert!(store.keep(&keep, Until::NextBuild).unwrap());
+            assert!(!store.keep(&keep, Until::Forever).unwrap());
         }
-        assert_eq!(store.keeps().unwrap().len(), 2);
+        assert!(store.keeps().unwrap().iter().all(|k| k.until == Until::Forever && k.added > 0));
+        assert_eq!(store.keeps().unwrap().len(), 3);
+        store.keep(&Keep::Pattern("**/*.db".into()), Until::Time(5)).unwrap();
+        assert_eq!(store.keeps().unwrap().len(), 2, "that time is over");
         assert!(store.stop_keeping(&Keep::Rule("rust-target".into())).unwrap());
         assert!(!store.stop_keeping(&Keep::Rule("rust-target".into())).unwrap());
-        assert_eq!(store.keeps().unwrap(), [Keep::Path("/code/app".into())]);
+        assert_eq!(store.keeps().unwrap().into_iter().map(|k| k.keep).collect::<Vec<_>>(), [Keep::Path("/code/app".into())]);
     }
 
     #[test]

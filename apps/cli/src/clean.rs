@@ -1,7 +1,10 @@
 //! The commands that change something, and the ones that look back at it.
 
 use crate::{Paint, ago, bytes, many, short, with_progress};
-use bb_engine::{Choice, Engine, Outcome, Plan, Planned, bb_store::Keep};
+use bb_engine::{
+    Choice, Engine, Outcome, Plan, Planned,
+    bb_store::{Keep, Until, now},
+};
 use bb_rules::{Group, RuleSet};
 use bb_scan::{Scanner, real_path};
 use clap::Args;
@@ -264,29 +267,43 @@ pub fn drop_held(home: &Path, var: Var<'_>, number: i64, yes: bool) -> Result<St
     }
 }
 
-pub fn keep(rules: &RuleSet, home: &Path, var: Var<'_>, what: Option<&str>, stop: bool) -> Result<String, String> {
+const DAY: u64 = 24 * 60 * 60;
+
+pub fn keep(rules: &RuleSet, home: &Path, var: Var<'_>, what: Option<&str>, days: Option<u64>, stop: bool) -> Result<String, String> {
     let engine = open(home, var)?;
     let store = engine.store();
     let show = |k: &Keep| match k {
         Keep::Path(p) => short(p, home),
         Keep::Rule(r) => format!("everything the rule {r} finds"),
+        Keep::Pattern(p) => format!("everything that matches {p}"),
+    };
+    let end = |until: Until| match until {
+        Until::Forever => String::new(),
+        Until::NextBuild => ", until it is built again".into(),
+        Until::Time(t) => format!(", for {} more days", t.saturating_sub(now()).div_ceil(DAY)),
     };
     let Some(what) = what else {
         let all = store.keeps().map_err(|e| e.to_string())?;
-        let lines: String = all.iter().map(|k| show(k) + "\n").collect();
+        let lines: String = all.iter().map(|k| format!("{}{}\n", show(&k.keep), end(k.until))).collect();
         return Ok(if all.is_empty() { "Nothing is on your Keep list.\n".into() } else { lines });
     };
     let is_rule = what == bb_engine::WORKTREE || rules.rules().iter().any(|r| r.id == what);
     let keep = if is_rule {
         Keep::Rule(what.into())
+    } else if what.contains('*') {
+        bb_engine::keep::read(what, home).ok_or_else(|| format!("{what} would keep everything"))?
     } else {
         // A folder that is gone can still be taken off the list.
         let path = real_path(Path::new(what)).or_else(|| stop.then(|| std::path::absolute(what).ok()).flatten());
         Keep::Path(path.ok_or_else(|| format!("{what} is not a folder or the name of a rule"))?)
     };
-    let changed = if stop { store.stop_keeping(&keep) } else { store.keep(&keep) }.map_err(|e| e.to_string())?;
+    let changed = if stop { store.stop_keeping(&keep) } else { store.keep(&keep, days.map_or(Until::Forever, |d| Until::Time(now() + d * DAY))) }
+        .map_err(|e| e.to_string())?;
     Ok(match (stop, changed) {
-        (false, true) => format!("Byebytes will never remove {}.\n", show(&keep)),
+        (false, true) => match days {
+            Some(days) => format!("Byebytes will not remove {} in the next {days} days.\n", show(&keep)),
+            None => format!("Byebytes will never remove {}.\n", show(&keep)),
+        },
         (false, false) => format!("{} was already on your Keep list.\n", show(&keep)),
         (true, true) => format!("{} is no longer on your Keep list.\n", show(&keep)),
         (true, false) => return Err(format!("{} is not on your Keep list", show(&keep))),

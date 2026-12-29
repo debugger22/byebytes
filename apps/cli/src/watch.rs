@@ -236,10 +236,10 @@ pub fn work(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, work: &Work) -> Re
             }
             return Ok(format!("{{\"freed\":{freed},\"left\":{left}}}\n"));
         }
-        Work::Clean => Choice { downloads: settings.downloads, unused_days: settings.unused_days, ..Choice::default() },
+        Work::Clean => Choice { downloads: settings.downloads, unused_days: settings.unused_days, not_rules: settings.ask.clone(), ..Choice::default() },
         Work::MakeRoom => {
             let missing = settings.keep_free.unwrap_or(0).saturating_sub(free);
-            Choice { sure: true, enough: Some(missing), ..Choice::default() }
+            Choice { sure: true, enough: Some(missing), not_rules: settings.ask.clone(), ..Choice::default() }
         }
         Work::Offer { alert } => {
             let known = store.alerts(now().saturating_sub(DAY)).map_err(text)?;
@@ -247,7 +247,7 @@ pub fn work(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, work: &Work) -> Re
                 return Err("this offer is more than a day old".into());
             }
             let only = store.offer(*alert).map_err(text)?.into_iter().collect();
-            Choice { sure: true, only: Some(only), ..Choice::default() }
+            Choice { sure: true, only: Some(only), not_rules: settings.ask.clone(), ..Choice::default() }
         }
     };
     drop(store);
@@ -347,12 +347,22 @@ fn scan(scanner: &Scanner<'_>, home: &Path, settings: &Settings) -> Report {
     with_progress(|p: &Progress| scanner.scan(&folders(home, settings), p))
 }
 
+/// Keep the whole report, so that the window has something to show the moment it opens. Without it,
+/// the window only has to wait for a scan.
+fn save_report(file: &Path, report: &Report) {
+    let new = file.with_extension("new");
+    if serde_json::to_vec(report).is_ok_and(|text| std::fs::write(&new, text).is_ok()) {
+        let _ = std::fs::rename(&new, file);
+    }
+}
+
 /// Write down what a scan found. Returns how much one click could free.
 fn remember(engine: &mut Engine, scanner: &Scanner<'_>, home: &Path, report: &Report) -> Result<u64, String> {
     let keeps = engine.store().keeps().map_err(|e| e.to_string())?;
+    let ask = engine.store().settings().map_err(|e| e.to_string())?.ask;
     let mut found = BTreeMap::new();
     for i in &report.items {
-        let sure = engine.is_sure(i, scanner) && !bb_engine::is_item_kept(&keeps, i);
+        let sure = !ask.contains(&i.rule) && engine.is_sure(i, scanner) && !bb_engine::is_item_kept(&keeps, i);
         let one =
             Found { path: i.path.clone(), rule: i.rule.clone(), name: i.name.clone(), used: i.size.used, frees: i.size.frees, changed: i.size.changed, sure };
         found.insert(i.path.clone(), one);
@@ -371,6 +381,7 @@ fn remember(engine: &mut Engine, scanner: &Scanner<'_>, home: &Path, report: &Re
     }
     let found: Vec<Found> = found.into_values().collect();
     let free = bb_platform::free_space(home).map(|(free, _)| free);
+    save_report(&engine.report_file(), report);
     engine.store_mut().add_scan(now(), report.took.as_millis() as u64, report.folders_looked_at, free, &found).map_err(|e| e.to_string())?;
     Ok(found.iter().filter(|f| f.sure).map(|f| f.frees).sum())
 }
