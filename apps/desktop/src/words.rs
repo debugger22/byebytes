@@ -1,6 +1,6 @@
 //! Sizes, ages and counts, in the words the screens use.
 
-use std::path::Path;
+use std::path::{Component, Path};
 
 const DAY: u64 = 24 * 60 * 60;
 
@@ -71,6 +71,64 @@ pub fn short(path: &Path, home: &Path) -> String {
     }
 }
 
+/// Folders that say nothing about whose they are.
+const PLAIN: [&str; 32] = [
+    "_cacache",
+    "bin",
+    "build",
+    "cache",
+    "caches",
+    "data",
+    "dist",
+    "downloads",
+    "env",
+    "files",
+    "hub",
+    "lib",
+    "library",
+    "mod",
+    "models",
+    "node_modules",
+    "obj",
+    "out",
+    "output",
+    "packages",
+    "pkg",
+    "pods",
+    "registry",
+    "share",
+    "src",
+    "store",
+    "target",
+    "temp",
+    "tmp",
+    "vendor",
+    "venv",
+    "wrapper",
+];
+
+/// What people call something on the list: `relay` for `~/code/relay/target`, `ollama` for `~/.ollama/models`.
+pub fn known_as(path: &Path, project: Option<&Path>, home: &Path) -> String {
+    let name = |p: &Path| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned();
+    // In a project, its name, and then the part of it.
+    if let Some(project) = project
+        && let Some(inside) = path.parent().and_then(|p| p.strip_prefix(project).ok())
+    {
+        let parts = inside.components().map(|c| c.as_os_str().to_string_lossy().into_owned());
+        return std::iter::once(name(project)).chain(parts).collect::<Vec<_>>().join("/");
+    }
+    // Otherwise the nearest folder with a name of its own. Hidden ones only have that in the home folder.
+    let mut folders = path.ancestors().take_while(|a| *a != home && matches!(a.components().next_back(), Some(Component::Normal(_))));
+    let own = folders.find(|a| {
+        let name = name(a).to_lowercase();
+        !PLAIN.contains(&name.trim_start_matches('.')) && (!name.starts_with('.') || a.parent() == Some(home))
+    });
+    let name = name(own.unwrap_or(path));
+    // Xcode adds 28 letters to every project.
+    let short = name.rsplit_once('-').filter(|(_, id)| id.len() == 28 && id.bytes().all(|b| b.is_ascii_lowercase())).map(|(name, _)| name);
+    short.unwrap_or(&name).trim_start_matches('.').to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,6 +148,32 @@ mod tests {
         ] {
             assert_eq!((size(bytes).as_str(), exact(bytes).as_str()), (round, column), "{bytes}");
         }
+    }
+
+    #[test]
+    fn folders_are_known_by_their_project() {
+        let home = Path::new("/home/me");
+        for (path, project, name) in [
+            ("code/relay/target", Some("code/relay"), "relay"),
+            ("code/relay-android/app/build", Some("code/relay-android"), "relay-android/app"),
+            ("code/shop/.next", Some("code/shop"), "shop"),
+            ("code/shop/.next", None, "shop"),
+            ("code/shop/target", None, "shop"),
+            ("code/relay/.claude/worktrees/agent-3", None, "agent-3"),
+            (".ollama/models", None, "ollama"),
+            (".npm/_cacache", None, "npm"),
+            (".cache/uv", None, "uv"),
+            (".cargo/registry", None, "cargo"),
+            ("go/pkg/mod", None, "go"),
+            (".local/share/pnpm/store", None, "pnpm"),
+            ("Library/Developer/Xcode/DerivedData/Relay-iOS-abcdefghijklmnopqrstuvwxyzab", None, "Relay-iOS"),
+            ("Library/Developer/Xcode/DerivedData/ModuleCache.noindex", None, "ModuleCache.noindex"),
+            // Nothing better to say.
+            ("build", None, "build"),
+        ] {
+            assert_eq!(known_as(&home.join(path), project.map(|p| home.join(p)).as_deref(), home), name, "{path}");
+        }
+        assert_eq!(known_as(Path::new("/"), None, home), "/");
     }
 
     #[test]

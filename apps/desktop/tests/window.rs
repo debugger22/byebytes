@@ -1,5 +1,5 @@
-//! The window, used only the way a person without a mouse or a screen would: by what a screen reader
-//! says, and with the keyboard.
+//! The window, used the way a person without a mouse or a screen would: by what a screen reader says,
+//! and with the keyboard. Only the map is also tried with a pointer, because it finds its tiles itself.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
 mod common;
@@ -10,7 +10,7 @@ use byebytes_app::{
     shell::{Env, Page, Phase, Shell},
 };
 use common::DAY;
-use gpui::{Context, Entity, KeyUpEvent, Keystroke, Pixels, Size, TestAppContext, VisualTestContext, Window, px, size};
+use gpui::{Context, Entity, KeyUpEvent, Keystroke, Modifiers, Pixels, Size, TestAppContext, VisualTestContext, Window, point, px, size};
 use jiff::tz::TimeZone;
 use serde_json::Value;
 use std::{
@@ -160,8 +160,8 @@ fn everything_has_a_name_and_the_keyboard_reaches_it(cx: &mut TestAppContext) {
             let silent = ["GenericContainer", "Unknown", "Window", "Pane"].contains(&node.role.as_str());
             assert!(silent || !node.label.trim().is_empty(), "{name}: a {} without a name", node.role);
         }
-        // Lines of the long list are reached with the arrow keys, and the map says what the list does.
-        let by_tab = |n: &&Node| n.clickable && !["TreeItem", "Image"].contains(&n.role.as_str());
+        // Lines of the long list are reached with the arrow keys.
+        let by_tab = |n: &&Node| n.clickable && n.role != "TreeItem";
         let mut missing: HashSet<String> = nodes.iter().filter(by_tab).map(|n| format!("{} {}", n.role, n.label)).collect();
         assert!(missing.len() >= Page::ALL.len(), "{name}: {missing:?}");
         for _ in 0..90 {
@@ -418,6 +418,71 @@ fn the_panel_can_skip_the_next_cleanup(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn tiles_can_be_left_out_without_a_mouse(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let mut screen = Screen::open(common::made_up_computer(temp.path(), true), cx);
+    let before = screen.going();
+    let map = "Folders by size. The arrow keys move, Space ticks.";
+    assert_eq!(screen.tab_to(map).role, "ListBox");
+    // Nothing is chosen yet, so there is nothing to tick.
+    screen.press("space");
+    assert_eq!(screen.going(), before);
+    screen.press("right");
+    screen.must_say("~/code/relay/target, 11.2 GB, 3 weeks ago");
+    let tile = |screen: &mut Screen| screen.tree().1.into_iter().find(|n| n.role == "ListBoxOption").unwrap();
+    assert_eq!(tile(&mut screen).toggled, "True");
+    screen.press("space");
+    assert_eq!((before - screen.going(), tile(&mut screen).toggled.as_str()), (11_200_000_000, "False"));
+    screen.must_say("146 GB can go.");
+    screen.press("space");
+    assert_eq!(screen.going(), before);
+    // What is kept stays that way.
+    screen.press("end");
+    screen.must_say("GB, kept");
+    screen.press("space");
+    assert_eq!(screen.going(), before);
+    // From one to the next, there is always somewhere to go.
+    for key in ["left", "up", "left", "down", "left", "left", "up", "right", "home"] {
+        screen.press(key);
+        tile(&mut screen);
+    }
+    screen.must_say("~/code/relay/target, 11.2 GB");
+    // Android Studio has to do this one, and a tile does not pretend otherwise.
+    let emulator = screen.shell.read_with(screen.cx, |s, _| s.map.tiles.iter().position(|t| t.note.contains("its own tool")).unwrap());
+    screen.shell.update_in(screen.cx, |s, window, cx| s.flip_tile(emulator, window, cx));
+    screen.settle();
+    assert_eq!(screen.going(), before);
+    screen.must_say("Remove these in Android Studio");
+}
+
+#[gpui::test]
+fn a_click_leaves_out_the_tile_below_the_pointer(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let mut screen = Screen::open(common::made_up_computer(temp.path(), true), cx);
+    let before = screen.going();
+    let (place, tiles) = screen.shell.read_with(screen.cx, |s, _| (s.place.get(), s.map.tiles.clone()));
+    let middle = |at: &byebytes_app::map::Spot| place.origin + point(place.size.width * (at.x + at.w / 2.), place.size.height * (at.y + at.h / 2.));
+    for name in ["ferrite", "gradle", "kmp-shared"] {
+        let tile = tiles.iter().find(|t| t.name == name).unwrap();
+        screen.cx.simulate_mouse_move(middle(&tile.at), None, Modifiers::default());
+        screen.settle();
+        screen.must_say(&format!("{}, {}", tile.says, tile.note));
+        screen.cx.simulate_click(middle(&tile.at), Modifiers::default());
+        screen.settle();
+        let left_out = before - screen.going();
+        assert!(left_out.abs_diff(tile.space() as u64) < 1_000_000, "{name}: {left_out}");
+        screen.cx.simulate_click(middle(&tile.at), Modifiers::default());
+        screen.settle();
+        assert_eq!(screen.going(), before, "{name}");
+    }
+    // Away from the map, nothing is chosen any more.
+    screen.cx.simulate_mouse_move(point(px(5.), px(5.)), None, Modifiers::default());
+    screen.settle();
+    screen.must_say("Each tile is a folder, as large as the space it takes.");
+    assert!(screen.tree().1.iter().all(|n| n.role != "ListBoxOption"));
+}
+
+#[gpui::test]
 fn stats_answer_questions_and_change_nothing(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let env = common::made_up_computer(temp.path(), true);
@@ -588,6 +653,8 @@ fn a_real_cleanup_takes_only_what_was_ticked(cx: &mut TestAppContext) {
     screen.wait("the cleanup", |s| matches!(s.phase, Phase::Done(_)));
     screen.must_say("Everything you wrote is still here.");
     assert_eq!(screen.problem(), None);
+    // The tile has left, its space is free, and the other one is still on the map.
+    screen.wait("the map", |s| s.map.tiles.len() == 2 && s.map.tiles.iter().any(|t| t.note == "free again"));
     for name in ["one", "two"] {
         assert_eq!(app(name).join("target").exists(), app(name).join("target") == left, "{name}");
         assert!(app(name).join("src/main.rs").exists());

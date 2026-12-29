@@ -3,8 +3,8 @@
 use crate::{
     control::{Follow, control},
     input::{Input, Typed},
-    map::{BLOCKS, LEAVE, Map, Place},
-    model::{Bundle, Cell, Fate, From, Model, Row, Wishes, cells},
+    map::{Map, Place, Rest, State},
+    model::{Bundle, Fate, From, Model, Row, Wishes},
     parts::Click,
     stats::Stats,
     theme::{self, Theme},
@@ -25,7 +25,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 actions!(byebytes, [NextStop, LastStop, Back, Find, GoTo, LookAgain, CloseWindow, Quit, Page1, Page2, Page3, Page4, Page5, Page6]);
@@ -236,7 +236,10 @@ pub struct Shell {
     pub known: Known,
     pub map: Map,
     pub place: Place,
-    pub unit: u64,
+    /// The map is out of date, but tiles are still leaving it.
+    late: bool,
+    /// The tile that the pointer or the keyboard is on.
+    pub over: Option<usize>,
     /// Free and total bytes of the disk with the home folder.
     pub disk: (u64, u64),
     pub scanned: Option<u64>,
@@ -245,8 +248,6 @@ pub struct Shell {
     pub phase: Phase,
     pub looking: Option<(u64, u64)>,
     job: Option<Job>,
-    /// For each kind, the blocks that leave during this cleanup, in a mixed order.
-    leaving: HashMap<usize, Vec<usize>>,
     pub fates: HashMap<PathBuf, Fate>,
     pub problem: Option<String>,
     pub topic: Topic,
@@ -275,7 +276,6 @@ pub struct Shell {
     pub back: usize,
     pub day: Option<usize>,
     pub agent: Option<bool>,
-    pub shine: bool,
     beating: bool,
     focus: FocusHandle,
     _watch: Vec<Subscription>,
@@ -332,7 +332,6 @@ impl Shell {
         ];
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let shine = !window.gpu_specs().is_some_and(|g| g.is_software_emulated || g.device_name.contains("Basic Render"));
         let mut this = Self {
             env,
             is_panel: false,
@@ -343,14 +342,14 @@ impl Shell {
             known: Known { settings, ..Known::default() },
             map: Map::default(),
             place: Place::default(),
-            unit: 1_000_000_000,
+            late: false,
+            over: None,
             disk: (0, 0),
             scanned: None,
             loaded: false,
             phase: Phase::Ready,
             looking: None,
             job: None,
-            leaving: HashMap::new(),
             fates: HashMap::new(),
             problem: None,
             topic: Topic::Kind(0),
@@ -384,13 +383,11 @@ impl Shell {
             back: 1,
             day: None,
             agent: None,
-            shine,
             beating: false,
             focus,
             _watch: watch,
         };
         this.disk = bb_platform::free_space(&this.env.home).unwrap_or((0, 0));
-        this.lay_out();
         this.start(cx);
         this.listen(window, cx);
         this
@@ -493,6 +490,7 @@ impl Shell {
                     }
                     Err(e) => this.problem = Some(e),
                 }
+                this.lay_out(cx);
                 cx.notify();
             });
         })
@@ -511,14 +509,65 @@ impl Shell {
             self.topic = Topic::Kind(0);
         }
         self.list.bundles = Rc::new(self.model.bundles());
-        self.lay_out();
+        self.lay_out(cx);
         self.list_again(cx);
     }
 
-    pub fn lay_out(&mut self) {
-        let (cells, unit) = cells(&self.model, self.disk.0, self.disk.1, BLOCKS);
-        self.unit = unit;
-        self.map = Map::new(cells, &self.model);
+    /// Draw the map again. Tiles that are leaving do that first.
+    pub fn lay_out(&mut self, cx: &mut Context<Self>) {
+        self.late = matches!(self.phase, Phase::Cleaning(_)) || self.map.is_leaving();
+        if self.late {
+            return;
+        }
+        // Nothing is known for the first few milliseconds, and nothing is better than a flash of something wrong.
+        if !self.loaded {
+            return;
+        }
+        let removed = if let Phase::Done(done) = &self.phase { done.removed } else { 0 };
+        let rest = Rest { held: &self.known.held, removed, free: self.disk.0, home: &self.env.home };
+        let new = Map::new(&self.model, &rest);
+        let new = if cx.reduce_motion() { new } else { new.after(&self.map) };
+        let over = self.over.and_then(|i| self.map.tiles.get(i)).map(|t| t.says.clone());
+        self.map = new;
+        self.over = over.and_then(|says| self.map.tiles.iter().position(|t| t.says == says));
+        if self.map.is_moving() {
+            self.beat(cx);
+        }
+    }
+
+    pub fn point_at(&mut self, tile: Option<usize>, cx: &mut Context<Self>) {
+        if tile != self.over {
+            self.over = tile;
+            self.hover = tile.and_then(|i| self.map.tiles.get(i)).and_then(|t| t.kind);
+            cx.notify();
+        }
+    }
+
+    /// Leave out what a tile stands for, or take it along. What cannot be ticked is explained below the map.
+    pub fn flip_tile(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tile) = self.map.tiles.get(i).cloned() else { return };
+        if self.is_busy() || self.late {
+            return;
+        }
+        if let Some(kind) = tile.kind {
+            self.topic = Topic::Kind(kind);
+        }
+        match tile.state {
+            State::Free => return,
+            State::Held => self.topic = Topic::Held,
+            State::Kept => {}
+            State::Staying if tile.kind.is_none() && tile.needs_a_look() => {
+                // Nobody ticks many of these at once without seeing them.
+                if let Some(row) = tile.rows.first().and_then(|r| self.model.rows.get(*r)) {
+                    self.look_inside(row.kind, tile.rows.first().copied(), window, cx);
+                }
+            }
+            State::Going | State::Staying => {
+                self.model.flip_rows(&tile.rows);
+                self.lay_out(cx);
+            }
+        }
+        cx.notify();
     }
 
     /// Work out everything again after a wish changed, away from the drawing.
@@ -631,9 +680,8 @@ impl Shell {
                 self.problem = None;
                 self.page = Page::Clean;
                 self.inside = false;
-                self.hover = None;
-                self.lay_out();
-                self.mix_blocks();
+                (self.hover, self.over) = (None, None);
+                self.map.expect(&self.model);
                 self.beat(cx);
             }
             Err(e) => self.problem = Some(e),
@@ -712,37 +760,6 @@ impl Shell {
         cx.notify();
     }
 
-    /// Blocks leave from all over their kind, not from left to right.
-    fn mix_blocks(&mut self) {
-        self.leaving.clear();
-        for (i, cell) in self.map.cells.iter().enumerate() {
-            if let Cell::Kind(kind, _) = cell {
-                self.leaving.entry(*kind).or_default().push(i);
-            }
-        }
-        let mut seed = 7usize;
-        for blocks in self.leaving.values_mut() {
-            for i in (1..blocks.len()).rev() {
-                seed = seed.wrapping_mul(16_807) % 2_147_483_647;
-                blocks.swap(i, seed % (i + 1));
-            }
-        }
-    }
-
-    /// Let as many blocks go as the kind has lost by now.
-    fn blocks_leave(&mut self, cx: &App) {
-        // With less motion, a block is gone at once.
-        let start = if cx.reduce_motion() { Instant::now().checked_sub(Duration::from_secs_f32(LEAVE)) } else { None };
-        let mut left = (*self.map.left).clone();
-        for (kind, blocks) in &self.leaving {
-            let gone = self.model.kinds.get(*kind).map_or(0, |k| ((k.sum.gone + self.unit / 2) / self.unit) as usize);
-            for block in blocks.iter().take(gone) {
-                left.entry(*block).or_insert_with(|| start.unwrap_or_else(Instant::now));
-            }
-        }
-        self.map.left = Rc::new(left);
-    }
-
     /// Read what a job says, as long as one runs.
     fn beat(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.beating, true) {
@@ -758,6 +775,10 @@ impl Shell {
                     }
                     for one in news {
                         this.hear(one, cx);
+                    }
+                    if this.late && !matches!(this.phase, Phase::Cleaning(_)) && !this.map.is_leaving() {
+                        this.lay_out(cx);
+                        cx.notify();
                     }
                     let go_on = this.job.is_some() || this.map.is_moving();
                     this.beating = go_on;
@@ -824,8 +845,8 @@ impl Shell {
             self.disk.0 = bb_platform::free_space(&self.env.home).map_or(self.disk.0, |d| d.0);
             let one = HashMap::from([(path.clone(), fate)]);
             self.model.set_fate(&one);
+            self.map.went(&path, cx.reduce_motion());
             self.fates.insert(path, fate);
-            self.blocks_leave(cx);
         }
     }
 
@@ -947,7 +968,7 @@ impl Shell {
 
     /// Open the long list, sorted by kind or by project.
     pub fn inside_by(&mut self, project: bool, cx: &mut Context<Self>) {
-        (self.page, self.inside, self.hover) = (Page::Clean, true, None);
+        (self.page, self.inside, self.hover, self.over) = (Page::Clean, true, None, None);
         self.find.update(cx, |input, cx| input.set("", cx));
         self.group_by(project, cx);
     }
@@ -974,7 +995,7 @@ impl Shell {
     }
 
     pub fn find_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        (self.page, self.inside, self.hover) = (Page::Clean, true, None);
+        (self.page, self.inside, self.hover, self.over) = (Page::Clean, true, None, None);
         window.focus(&gpui::Focusable::focus_handle(&self.find, cx), cx);
         self.go_to(self.list.at, cx);
     }
@@ -1066,7 +1087,7 @@ impl Shell {
     pub fn flip_kind(&mut self, kind: usize, cx: &mut Context<Self>) {
         if !self.is_busy() {
             self.model.flip_kind(kind);
-            self.lay_out();
+            self.lay_out(cx);
             cx.notify();
         }
     }
@@ -1075,7 +1096,7 @@ impl Shell {
         if !self.is_busy() {
             let rows = self.list.bundles.get(project).map(|b| b.rows.clone()).unwrap_or_default();
             self.model.flip_project(&rows);
-            self.lay_out();
+            self.lay_out(cx);
             cx.notify();
         }
     }
@@ -1084,7 +1105,7 @@ impl Shell {
         if !self.is_busy() {
             let on = self.model.rows.get(row).is_some_and(|r| r.ticked);
             self.model.tick(row, !on);
-            self.lay_out();
+            self.lay_out(cx);
             cx.notify();
         }
     }
@@ -1159,7 +1180,7 @@ impl Shell {
         self.palette = None;
         self.page = page;
         self.inside = false;
-        self.hover = None;
+        (self.hover, self.over) = (None, None);
         if matches!(page, Page::Stats | Page::Schedule) {
             self.read_stats(cx);
             if page == Page::Stats && self.answer.is_none() {

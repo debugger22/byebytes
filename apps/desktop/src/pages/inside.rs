@@ -2,8 +2,9 @@
 
 use super::{line, quiet, small_heading, strong};
 use crate::{
+    blocks::Blocks,
     control::{Follow, control},
-    map::{Tiles, group_number},
+    map::group_number,
     model::{Bundle, Fate, Kind, Row, Sum},
     parts::{Look, Tick, button, heading, headline, mono, path, say, say_code, segments, tick_box},
     shell::{Entry, Scope, Shell, on},
@@ -580,7 +581,7 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(div().id("made-of").role(Role::Image).aria_label(SharedString::from(format!("What is inside {whole}"))).child(Tiles(blocks.collect())))
+            .child(div().id("made-of").role(Role::Image).aria_label(SharedString::from(format!("What is inside {whole}"))).child(Blocks(blocks.collect())))
             .child(quiet(format!("One block is {}", size(unit)), t).text_size(px(SMALL)))
             .child(div().children(lines.into_iter().zip(colors).enumerate().map(|(i, (one, color))| {
                 line(t)

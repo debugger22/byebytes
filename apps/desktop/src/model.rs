@@ -396,37 +396,6 @@ pub fn group_names() -> [&'static str; 3] {
     ["rebuilds itself", "downloads again", "looked at first"]
 }
 
-/// One block of the map.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Cell {
-    /// The kind, and whether it is ticked.
-    Kind(usize, bool),
-    Gone(usize),
-    Kept,
-    Stay,
-    Free,
-}
-
-/// The disk as blocks, and how many bytes one stands for. There are always as many as asked for, so
-/// the map has no ragged edge, and together they are always the whole disk.
-pub fn cells(model: &Model, free: u64, total: u64, blocks: usize) -> (Vec<Cell>, u64) {
-    let count = blocks.max(1);
-    let unit = (total / count as u64).max(1);
-    let mut cells = vec![];
-    let mut push = |cell: Cell, bytes: u64| cells.extend(std::iter::repeat_n(cell, ((bytes + unit / 2) / unit) as usize));
-    for (i, kind) in model.kinds.iter().enumerate().filter(|(_, k)| k.group != Group::Report) {
-        push(Cell::Kind(i, true), kind.sum.going);
-        push(Cell::Kind(i, false), kind.sum.left().saturating_sub(kind.sum.going));
-        push(Cell::Gone(i), kind.sum.gone);
-    }
-    push(Cell::Kept, model.sum.kept);
-    let empty = (((free + unit / 2) / unit) as usize).min(count);
-    cells.truncate(count - empty);
-    cells.resize(count - empty, Cell::Stay);
-    cells.resize(count, Cell::Free);
-    (cells, unit)
-}
-
 #[cfg(test)]
 pub mod tests {
     use super::*;
@@ -541,21 +510,6 @@ pub mod tests {
         new.set_fate(&HashMap::from([(new.rows[1].path.clone(), Fate::Gone), (new.rows[4].path.clone(), Fate::Held)]));
         assert_eq!((new.sum.going, new.sum.gone), (9 * GB, 10 * GB));
         assert_eq!(new.going().0.len(), 1);
-    }
-
-    #[test]
-    fn blocks_always_add_up_to_the_disk() {
-        let temp = tempfile::tempdir().unwrap();
-        let m = model(temp.path(), &Wishes::default());
-        for (free, total) in [(31, 512), (0, 494), (494, 494), (900, 494), (5, 8), (100, 4000), (0, 1)] {
-            let (cells, unit) = cells(&m, free * GB, total * GB, 512);
-            assert_eq!(cells.len(), 512, "{free} {total}");
-            assert!((total * GB).abs_diff(unit * 512) < 512);
-            assert!(cells.iter().filter(|c| **c == Cell::Free).count() as u64 * unit <= free * GB + unit);
-        }
-        let (cells, unit) = cells(&m, 31 * GB, 512 * GB, 512);
-        assert_eq!((unit, cells.iter().filter(|c| matches!(c, Cell::Kind(0, true))).count()), (GB, 9));
-        assert_eq!(super::cells(&Model::default(), 0, 0, 512).0.len(), 512);
     }
 
     #[test]

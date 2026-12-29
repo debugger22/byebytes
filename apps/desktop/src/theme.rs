@@ -15,6 +15,8 @@ pub const HEADING: f32 = 24.;
 pub const LEAD: f32 = 16.;
 pub const TEXT: f32 = 15.;
 pub const SMALL: f32 = 14.;
+/// Only on the tiles of the map.
+pub const TILE: f32 = 13.;
 /// The code font looks larger than the other one, so it is set a little smaller.
 pub const CODE: f32 = 13.5;
 
@@ -32,6 +34,8 @@ pub struct Theme {
     pub free: Hsla,
     /// From and to, for what rebuilds itself, downloads again, and needs a look.
     pub groups: [(u32, u32); 3],
+    /// Words on those.
+    pub on_tile: Hsla,
     pub marks: [Hsla; 3],
     pub button: (u32, u32),
     pub on_button: Hsla,
@@ -101,6 +105,7 @@ impl Theme {
             kept: hex(0x9FA3B0),
             free: hex(0x50535C),
             groups: [(0xD49B7F, 0xBE7676), (0x7F88BE, 0x73A9B8), (0xC4A062, 0xD8C28F)],
+            on_tile: hex(0x15161A),
             marks: [hex(0xCB887A), hex(0x7B9CC2), hex(0xCBAC71)],
             button: (0xD9A289, 0xC98783),
             on_button: hex(0x1D1312),
@@ -129,7 +134,8 @@ impl Theme {
             stay: hex(0xD6D7DB),
             kept: hex(0x71747E),
             free: hex(0xACAFB7),
-            groups: [(0xD58A6C, 0xB95B60), (0x646FB4, 0x4A90A8), (0xBC8D3B, 0xD6B568)],
+            groups: [(0xD58A6C, 0xC06468), (0x7F8ACB, 0x62A3B8), (0xC99B4B, 0xD6B568)],
+            on_tile: hex(0x15161A),
             marks: [hex(0xB4574E), hex(0x4673AB), hex(0xAC7D2C)],
             button: (0xB3533E, 0xA44853),
             on_button: hex(0xFFFFFF),
@@ -210,8 +216,11 @@ mod tests {
             for below in [hex(t.button.0), hex(t.button.1)] {
                 assert!(contrast(t.on_button, below) >= 4.5, "button, dark: {}, {}", t.dark, contrast(t.on_button, below));
             }
+            for color in t.groups.iter().flat_map(|(a, b)| [hex(*a), hex(*b)]) {
+                assert!(contrast(t.on_tile, color) >= 4.5, "tile, dark: {}, {}", t.dark, contrast(t.on_tile, color));
+            }
             assert!(contrast(t.on_chosen, t.chosen) >= 4.5 && contrast(t.code_ink, on(t.code, t.bg)) >= 4.5);
-            // Blocks, bars and ticks.
+            // Tiles, bars and ticks.
             for mark in t.marks {
                 assert!(contrast(mark, t.bg) >= 3.0, "mark, dark: {}, {}", t.dark, contrast(mark, t.bg));
             }

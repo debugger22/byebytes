@@ -20,11 +20,12 @@ fn main() {
     };
     use bb_scan::{Part, Size};
     use byebytes_app::{
+        model::Fate,
         prepare,
         shell::{Done, Entry, Page, Phase, Shell, Topic, Waking},
     };
     use gpui::{AppContext, Context, VisualTestAppContext, Window, px, size};
-    use std::{path::PathBuf, rc::Rc, time::Duration};
+    use std::{collections::HashMap, path::PathBuf, rc::Rc, time::Duration};
 
     const GB: u64 = 1_000_000_000;
     let to = PathBuf::from(std::env::args().nth(1).unwrap_or("pictures".into()));
@@ -43,10 +44,13 @@ fn main() {
         ("clean", |s, _, cx| s.go(Page::Clean, cx)),
         ("hover", |s, _, cx| {
             s.go(Page::Clean, cx);
-            s.hover = Some(1);
+            s.point_at(Some(1), cx);
         }),
         ("cleaning", |s, _, cx| {
             s.go(Page::Clean, cx);
+            s.map.expect(&s.model);
+            let rows: Vec<_> = s.model.rows.iter().filter(|r| r.ticked).step_by(2).map(|r| r.path.clone()).collect();
+            rows.iter().for_each(|path| s.map.went(path, false));
             s.phase = Phase::Cleaning(Done { removed: 61 * GB, ..Done::default() });
         }),
         ("inside", |s, window, cx| {
@@ -68,7 +72,11 @@ fn main() {
         }),
         ("done", |s, _, cx| {
             s.go(Page::Clean, cx);
-            s.phase = Phase::Done(Done { removed: 124 * GB, held: 12 * GB, ..Done::default() });
+            let gone: HashMap<_, _> = s.model.rows.iter().filter(|r| r.ticked).map(|r| (r.path.clone(), Fate::Gone)).collect();
+            s.model.set_fate(&gone);
+            s.phase = Phase::Done(Done { removed: 157 * GB, ..Done::default() });
+            s.disk.0 = 188 * GB;
+            s.lay_out(cx);
         }),
         ("sleep", |s, window, cx| {
             s.phase = Phase::Ready;
@@ -104,6 +112,8 @@ fn main() {
             cx.run_until_parked();
         }
     };
+    // The first scan has to be there before anybody can strike a pose.
+    settle(&mut cx);
     for (shade, mode) in [(Shade::Dark, "dark"), (Shade::Light, "light")] {
         for (name, pose) in poses.iter().filter(|(name, _)| only.as_ref().is_none_or(|o| o == name)) {
             cx.update_window(window.into(), |_, window, cx| {
@@ -111,7 +121,7 @@ fn main() {
                     shell.problem = None;
                     shell.palette = None;
                     shell.inside = false;
-                    shell.hover = None;
+                    (shell.hover, shell.over) = (None, None);
                     shell.sleepy = None;
                     shell.waking = None;
                     shell.topic = Topic::Kind(0);
@@ -119,13 +129,17 @@ fn main() {
                     shell.phase = Phase::Ready;
                     shell.agent = Some(true);
                     shell.disk = (31 * GB, 494 * GB);
+                    let back = shell.model.rows.iter().filter(|r| r.fate == Fate::Gone).map(|r| (r.path.clone(), Fate::Free)).collect();
+                    shell.model.set_fate(&back);
                     shell.choose_shade(shade, window, cx);
-                    shell.lay_out();
+                    shell.lay_out(cx);
                     pose(shell, window, cx);
                 });
             })
             .unwrap();
             settle(&mut cx);
+            // Tiles leave in real time.
+            std::thread::sleep(Duration::from_millis(if *name == "cleaning" { 330 } else { 0 }));
             cx.update_window(window.into(), |_, window, cx| {
                 window.root::<Shell>().flatten().unwrap().update(cx, |shell, cx| {
                     shell.problem = None;
@@ -158,7 +172,7 @@ fn main() {
                 shell.problem = None;
                 shell.disk = (31 * GB, 494 * GB);
                 shell.choose_shade(shade, window, cx);
-                shell.lay_out();
+                shell.lay_out(cx);
             });
         })
         .unwrap();

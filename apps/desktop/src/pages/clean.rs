@@ -3,16 +3,16 @@
 use super::{line, page, quiet, small_heading};
 use crate::{
     control::{Control, control},
-    map::group_number,
+    map::{SHAPE, State, group_number, strip},
     model::{Fate, From, Kind, Row},
     parts::{Look, Tick, button, check, heading, headline, link, mono, path, say, say_code, swatch},
     shell::{Done, Phase, Shell, Topic, Waking, on},
-    theme::{HEADING, HUGE, LEAD, SMALL},
+    theme::{HEADING, HUGE, LEAD, SMALL, gradient, mix},
     words::{ago, exact, many, size},
 };
 use bb_engine::bb_store::{Keep, Until, now};
 use bb_rules::Group;
-use gpui::{AnyElement, Context, FontWeight, IntoElement, MouseMoveEvent, Role, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, IntoElement, KeyDownEvent, MouseMoveEvent, Role, SharedString, Toggled, Window, div, prelude::*, px, relative};
 
 const GROUPS: [&str; 3] = ["Rebuilds itself", "Downloads again", "Look first"];
 
@@ -49,10 +49,9 @@ fn is_late(done: &Done, free: u64) -> bool {
 /// How many folders fit below the map, so a large window is not half empty.
 fn fit(window: &Window) -> usize {
     let (wide, high) = (f32::from(window.viewport_size().width), f32::from(window.viewport_size().height));
-    // The map is twice as wide as it is high.
-    let map = ((wide - 56.).min(1400.) - 380.) / 2.;
-    // Everything else on the right: the header, the edges, the legend, the heading and the link.
-    let left = high - map - 54. - 60. - 172.;
+    let map = ((wide - 56.).min(1400.) - 380.) / SHAPE;
+    // Everything else on the right: the header, the edges, what is said about the map, the disk, the heading and the link.
+    let left = high - map - 54. - 60. - 215.;
     ((left / 42.) as usize).clamp(3, 9)
 }
 
@@ -128,7 +127,7 @@ impl Shell {
                 )
             }))
             .child(self.groups(cx));
-        let right = div().flex_1().min_w_0().flex().flex_col().gap(px(16.)).child(self.disk_map(cx)).child(self.legend()).child(match self.topic {
+        let right = div().flex_1().min_w_0().flex().flex_col().gap(px(16.)).child(self.tiles(cx)).child(self.whole_disk()).child(match self.topic {
             Topic::Kind(kind) => self.details(kind, fit(window), cx),
             Topic::Held => self.holds(cx),
             Topic::Asleep => self.sleepers(cx),
@@ -255,55 +254,106 @@ impl Shell {
             .child(right)
     }
 
-    fn disk_map(&self, cx: &Context<Self>) -> impl IntoElement {
-        let sum = &self.model.sum;
-        let label = format!("Disk map: {} ticked to go, {} kept by you, {} free", size(sum.going), size(sum.kept), size(self.disk.0));
-        let only = if matches!(self.phase, Phase::Ready) { self.hover } else { None };
-        div()
-            .id("map")
-            .role(Role::Image)
-            .aria_label(SharedString::from(label))
+    /// Every folder by size, and below it what the pointer is on.
+    fn tiles(&self, cx: &Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        let is_ready = !matches!(self.phase, Phase::Cleaning(_));
+        let over = self.over.filter(|_| is_ready).and_then(|i| self.map.tiles.get(i));
+        let map = control("map", Role::ListBox, "Folders by size. The arrow keys move, Space ticks.", t)
             .w_full()
+            .rounded(px(6.))
             .cursor_pointer()
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                let over = this.map.kind_at(event.position, this.place.get());
-                if over != this.hover {
-                    this.hover = over;
-                    if let Some(kind) = over {
-                        this.topic = Topic::Kind(kind);
-                    }
-                    cx.notify();
-                }
-            }))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.point_at(this.map.tile_at(event.position, this.place.get()), cx)))
             .on_hover(cx.listener(|this, over: &bool, _, cx| {
                 if !over {
-                    this.hover = None;
-                    cx.notify();
+                    this.point_at(None, cx);
+                }
+            }))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if !event.keystroke.modifiers.modified()
+                    && let Some(next) = this.map.next(this.over, &event.keystroke.key)
+                {
+                    this.point_at(Some(next), cx);
+                    cx.stop_propagation();
                 }
             }))
             .on_click(on(cx, |this, window, cx| {
-                if let Some(kind) = this.hover {
-                    this.look_inside(kind, None, window, cx);
+                if let Some(tile) = this.over {
+                    this.flip_tile(tile, window, cx);
                 }
             }))
-            .child(self.map.draw(self.theme, only, self.shine, self.place.clone()))
-    }
-
-    fn legend(&self) -> impl IntoElement {
-        let t = &self.theme;
-        let one =
-            |name: &'static str, block: gpui::Div| div().flex().items_center().gap(px(7.)).child(block.flex_none().size(px(13.)).rounded(px(4.))).child(name);
+            .child(self.map.draw(self.theme, self.hover.filter(|_| is_ready), true, self.place.clone()))
+            .children(over.map(|tile| {
+                let at = tile.at;
+                div()
+                    .id("tile")
+                    .role(Role::ListBoxOption)
+                    .aria_active_descendant()
+                    .aria_selected(true)
+                    .aria_toggled(if tile.state == State::Going { Toggled::True } else { Toggled::False })
+                    .aria_label(SharedString::from(format!("{}, {}", tile.says, tile.note)))
+                    .absolute()
+                    .left(relative(at.x))
+                    .top(relative(at.y))
+                    .w(relative(at.w))
+                    .h(relative(at.h))
+                    .rounded(px(7.))
+                    .border_2()
+                    .border_color(t.ink)
+            }));
+        let says = match over {
+            Some(tile) => {
+                let name = if tile.is_path { path(tile.says.clone()) } else { div().child(tile.says.clone()) };
+                div().child(name.flex_1().min_w_0().text_color(t.ink)).child(div().flex_none().child(tile.note.clone()))
+            }
+            None if self.model.sum.going == 0 || !matches!(self.phase, Phase::Ready) => div(),
+            None => div().child(say("map-how", "Each tile is a folder, as large as the space it takes. Click one to leave it out.")),
+        };
         div()
             .flex()
-            .flex_wrap()
-            .gap_x(px(20.))
-            .gap_y(px(6.))
-            .text_size(px(SMALL))
-            .text_color(t.ink2)
-            .child(div().flex_1().child(SharedString::from(format!("One block is {}", size(self.unit)))))
-            .child(one("Kept by you", div().bg(t.stay).border_2().border_color(t.kept)))
-            .child(one("Your files and apps", div().bg(t.stay)))
-            .child(one("Free", div().border_1().border_color(t.free)))
+            .flex_col()
+            .child(self.map.draw_heads(self.theme))
+            .child(div().mt(px(6.)).child(map))
+            .child(says.mt(px(12.)).h(px(21.)).flex().items_center().gap(px(16.)).text_size(px(SMALL)).text_color(t.ink2))
+    }
+
+    /// Where all of that sits on the whole disk.
+    fn whole_disk(&self) -> impl IntoElement {
+        let t = &self.theme;
+        let (free, total) = self.disk;
+        let sum = &self.model.sum;
+        let mut parts = vec![];
+        for g in 0..GROUPS.len() {
+            let kinds = self.model.kinds.iter().filter(|k| k.group != Group::Report && group_number(k.group) == g);
+            let (going, left) = kinds.fold((0, 0), |(going, left), k| (going + k.sum.going, left + k.sum.left()));
+            let (from, to) = t.group(g);
+            let look = |alpha: f32| gradient(90., mix(from, to, 0.).opacity(alpha), mix(from, to, 1.).opacity(alpha));
+            parts.extend([(going, look(1.)), (left - going, look(0.35))]);
+        }
+        let held: u64 = self.known.held.iter().map(|h| h.what.frees).sum();
+        parts.push((sum.kept + held, t.kept.into()));
+        let known: u64 = parts.iter().map(|p| p.0).sum();
+        parts.push((total.saturating_sub(free + known), t.stay.into()));
+        let one =
+            |name: &'static str, block: gpui::Div| div().flex().items_center().gap(px(7.)).child(block.flex_none().size(px(12.)).rounded(px(4.))).child(name);
+        let label = format!("The whole disk: {} ticked to go, {} kept by you, {} free", size(sum.going), size(sum.kept), size(free));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(7.))
+            .child(div().id("disk").role(Role::Image).aria_label(SharedString::from(label)).child(strip(parts, free, self.theme)))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_x(px(20.))
+                    .text_size(px(SMALL))
+                    .text_color(t.ink2)
+                    .child(div().flex_1().whitespace_nowrap().child("The whole disk"))
+                    .child(one(if held > 0 { "Kept or on hold" } else { "Kept by you" }, div().bg(t.kept)))
+                    .child(one("Your files and apps", div().bg(t.stay)))
+                    .child(one("Free", div().border_1().border_color(t.free))),
+            )
     }
 
     /// The largest folders of one kind, as many as there is room for.

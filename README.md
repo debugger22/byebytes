@@ -9,7 +9,7 @@ Byebytes finds the build files, caches, simulators and old worktrees that fill a
 
 > **Status: early.** The window, the command line and the background agent work and are tested on six systems, but few people have used them yet. There is no download so far, so you build it yourself. Nothing is removed before you have seen the list.
 
-<p align="center"><img src="docs/images/window.webp" width="900" alt="The Byebytes window. 157 GB can go. The disk is drawn as blocks, coloured by what they are, beside a list of what can be cleaned."></p>
+<p align="center"><img src="docs/images/window.webp" width="900" alt="The Byebytes window. 157 GB can go. Every folder is a tile as large as the space it takes, coloured by how it comes back, beside a list of what can be cleaned."></p>
 
 <p align="center"><sub>The real window, with a made-up disk.</sub></p>
 

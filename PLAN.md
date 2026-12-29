@@ -10,7 +10,7 @@ Byebytes finds developer files that can be made or downloaded again, shows exact
 
 | Topic | Decision |
 |---|---|
-| Look | Direction A, the block map. Funnel Sans. Muted colours on graphite, easy to look at in the evening. Dark unless someone picks light, or the same as the computer |
+| Look | A map of tiles, one for each folder that can go, as large as the space it takes. It replaced a grid of 512 blocks, which was mostly grey and could not name a folder. Funnel Sans. Muted colours on graphite, easy to look at in the evening. Dark unless someone picks light, or the same as the computer |
 | Language | Rust throughout, with GPUI for the window |
 | "Look first" items | Held for 7 days, then removed |
 | Rules | Part of the code, and updated only with a release. They need evidence, not a name alone. New rules only report until turned on |
@@ -257,7 +257,7 @@ Every designed screen in GPUI: Clean up, Look inside, Keep, Worktrees, Stats, Sc
 
 **Done when:** it matches the design in dark and light, works fully by keyboard and screen reader, opens in under half a second, and stays smooth listing 100,000 items.
 
-**So far:** every page and the tray panel work, in dark and light. Cmd+K, or Ctrl+K, goes to any page, project or kind by typing. The long list can be sorted by project, to see all that one of them takes. Stats says when the disk will be full and which folders grew since yesterday, last week or last month, and has a few questions ready to ask the history. Tests use the window only through the keyboard and what a screen reader is told, including a real cleanup of made-up folders. On a Mac it opens in 0.16 seconds, or 1.5 with 100,000 folders in the list, and then draws a frame in half a millisecond. On Linux the tray icon has a menu but no panel, because a program there can not say where its window goes. Still to do: a try by hand with VoiceOver, Narrator and Orca, and on Windows and Linux computers with a graphics card. Not built, though designed: unticking single parts of a folder, Docker in the window, and the keep options for uncommitted work and the newest versions.
+**So far:** every page and the tray panel work, in dark and light. Cmd+K, or Ctrl+K, goes to any page, project or kind by typing. The long list can be sorted by project, to see all that one of them takes. Stats says when the disk will be full and which folders grew since yesterday, last week or last month, and has a few questions ready to ask the history. Tests use the window only through the keyboard and what a screen reader is told, including a real cleanup of made-up folders. On a Mac it opens in 0.15 seconds, or 1.8 with 100,000 folders in the list, and then draws a frame in under a millisecond. The map has a tile for each large folder, and can be used with the arrow keys and Space. On Linux the tray icon has a menu but no panel, because a program there can not say where its window goes. Still to do: a try by hand with VoiceOver, Narrator and Orca, and on Windows and Linux computers with a graphics card. Not built, though designed: unticking single parts of a folder, Docker in the window, and the keep options for uncommitted work and the newest versions.
 
 ### Phase 5: Extras and the remaining stacks
 - **Sleep and restore:** strip a project to its source, then bring it back in one click. Restoring runs the project's own install scripts, so it asks the first time.
@@ -306,7 +306,7 @@ No one can promise zero crashes. This is the standard:
 | Risk | Plan |
 |---|---|
 | GPUI is pre-1.0 and changes between releases | Pin versions and keep all logic outside the window, so only `byebytes-app` is exposed |
-| Linux without a usable graphics driver | The window detects it and shows a still map. The command line and agent work without the window |
+| Linux without a usable graphics driver | The window still opens, and draws more slowly. The command line and agent work without the window |
 | A tool changes where it keeps files | A new release, prompted by a weekly automated check against new tool releases |
 | A bad rule reaches everyone | New rules only report, every rule is tested against look-alikes, and a fixed release goes out at once. Until people install it, the 7-day hold and Keep are what protect them |
 | Paths such as `node_modules` exceed Windows' old length limit | Long-path handling from the first commit, with tests |

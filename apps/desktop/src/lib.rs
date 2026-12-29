@@ -8,10 +8,11 @@ macro_rules! main_key {
     };
 }
 
+mod blocks;
 pub mod control;
 mod files;
 mod input;
-mod map;
+pub mod map;
 pub mod model;
 mod pages;
 mod parts;
