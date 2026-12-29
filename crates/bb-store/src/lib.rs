@@ -3,12 +3,16 @@
 //! It is also the journal. A row is written, and on the disk, before the folder it describes is
 //! touched, so whatever happens next, the file says where everything is.
 
-use rusqlite::{Connection, OptionalExtension, Row, params};
+mod watch;
+
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use std::{
     fmt,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+pub use watch::{Alert, AlertKind, Every, Found, Scan, Settings};
 
 /// Where one removal has got to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -118,7 +122,8 @@ impl From<rusqlite::Error> for Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// Each entry takes the file from one format to the next. Never change one that has been released.
-const FORMATS: &[&str] = &["
+const FORMATS: &[&str] = &[
+    "
     CREATE TABLE cleanups (
         id INTEGER PRIMARY KEY,
         started INTEGER NOT NULL,
@@ -150,7 +155,44 @@ const FORMATS: &[&str] = &["
         added INTEGER NOT NULL,
         PRIMARY KEY (kind, value)
     ) STRICT;
-"];
+",
+    "
+    CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL) STRICT;
+    CREATE TABLE marks (name TEXT PRIMARY KEY, time INTEGER NOT NULL) STRICT;
+    CREATE TABLE disk_samples (time INTEGER PRIMARY KEY, free INTEGER NOT NULL, total INTEGER NOT NULL) STRICT;
+    CREATE TABLE scans (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        time INTEGER NOT NULL,
+        took_ms INTEGER NOT NULL,
+        folders INTEGER NOT NULL,
+        free INTEGER
+    ) STRICT;
+    CREATE TABLE items (
+        scan INTEGER NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
+        path TEXT NOT NULL,
+        rule TEXT NOT NULL,
+        name TEXT NOT NULL,
+        used INTEGER NOT NULL,
+        frees INTEGER NOT NULL,
+        changed INTEGER,
+        sure INTEGER NOT NULL,
+        PRIMARY KEY (scan, path)
+    ) STRICT, WITHOUT ROWID;
+    CREATE TABLE alerts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        time INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        offered INTEGER NOT NULL,
+        answer TEXT
+    ) STRICT;
+    CREATE TABLE offers (
+        alert INTEGER NOT NULL REFERENCES alerts(id) ON DELETE CASCADE,
+        path TEXT NOT NULL,
+        PRIMARY KEY (alert, path)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX removals_by_path ON removals(path);
+",
+];
 
 pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
@@ -178,13 +220,19 @@ impl Store {
         db.pragma_update(None, "synchronous", "FULL")?;
         db.pragma_update(None, "fullfsync", true)?;
         db.pragma_update(None, "foreign_keys", true)?;
-        let have: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        let at = usize::try_from(have).ok().filter(|v| *v <= FORMATS.len()).ok_or(Error::TooNew(have))?;
-        for (i, change) in FORMATS.iter().enumerate().skip(at) {
-            let step = db.transaction()?;
-            step.execute_batch(change)?;
-            step.pragma_update(None, "user_version", i as i64 + 1)?;
-            step.commit()?;
+        let format = |db: &Connection| -> Result<usize> {
+            let have: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+            usize::try_from(have).ok().filter(|v| *v <= FORMATS.len()).ok_or(Error::TooNew(have))
+        };
+        if format(&db)? < FORMATS.len() {
+            // Another program may be opening it at the same moment, so look again once it is our turn.
+            let change = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let at = format(&change)?;
+            for step in FORMATS.iter().skip(at) {
+                change.execute_batch(step)?;
+            }
+            change.pragma_update(None, "user_version", FORMATS.len() as i64)?;
+            change.commit()?;
         }
         Ok(Self { db })
     }
@@ -231,6 +279,12 @@ impl Store {
     pub fn set_state(&self, id: i64, state: State, reason: Option<&str>) -> Result<()> {
         self.db.execute("UPDATE removals SET state = ?, reason = ?, changed = ? WHERE id = ?", params![state.name(), reason, number(now()), id])?;
         Ok(())
+    }
+
+    /// Only for tests, which cannot wait a week.
+    #[doc(hidden)]
+    pub fn end_hold_for_test(&self, id: i64) {
+        let _ = self.db.execute("UPDATE removals SET hold_until = 1 WHERE id = ? AND state = 'held'", [id]);
     }
 
     pub fn removal(&self, id: i64) -> Result<Option<Removal>> {

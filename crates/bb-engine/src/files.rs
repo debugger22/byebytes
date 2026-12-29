@@ -2,14 +2,7 @@
 
 use std::{fs, io, path::Path};
 
-/// Create a folder that only this user can open.
-pub fn create_private(path: &Path) -> io::Result<()> {
-    let mut how = fs::DirBuilder::new();
-    how.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut how, 0o700);
-    how.create(path)
-}
+pub use bb_platform::create_private;
 
 /// Move a folder in one step, or not at all. There must be nothing at the new place.
 pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {

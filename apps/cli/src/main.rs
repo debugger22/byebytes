@@ -1,7 +1,10 @@
 //! `byebytes`: shows what could be cleaned, and cleans what you choose.
 
 mod clean;
+mod startup;
+mod watch;
 
+use bb_platform::bytes;
 use bb_rules::{Group, RuleSet};
 use bb_scan::{Item, Progress, Report, Scanner, Worktree};
 use clap::{Parser, Subcommand};
@@ -37,6 +40,30 @@ enum Command {
     },
     /// Remove what your next build makes again. Shows the list and asks first
     Clean(clean::Options),
+    /// Make room: free this much, safest and oldest first. Asks first
+    Need {
+        /// Such as 40G or 500M
+        #[arg(value_parser = watch::size)]
+        size: u64,
+        /// Do not ask first
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Show what grew since the last days
+    Grew {
+        #[arg(long, value_name = "DAYS", default_value_t = 1)]
+        days: u64,
+    },
+    /// Show or change when Byebytes cleans by itself
+    Schedule(watch::Schedule),
+    /// Turn the background agent on or off
+    Agent {
+        #[arg(value_enum, default_value_t = watch::Switch::Status)]
+        what: watch::Switch,
+    },
+    /// What the background agent starts
+    #[command(hide = true, subcommand)]
+    Work(watch::Work),
     /// List what is on hold, and can still be put back
     Held,
     /// Put something that is on hold back where it was
@@ -99,6 +126,11 @@ fn run(command: Command) -> Result<String, String> {
             Ok(describe(&report, &home, all, Paint::for_terminal()))
         }
         Command::Clean(options) => clean::clean(&scanner, &home, &var, options),
+        Command::Need { size, yes } => clean::clean(&scanner, &home, &var, clean::Options::need(size, yes)),
+        Command::Grew { days } => watch::grew(&home, &var, days),
+        Command::Schedule(change) => watch::schedule(&home, &var, &change),
+        Command::Agent { what } => watch::agent(&home, what),
+        Command::Work(work) => watch::work(&scanner, &home, &var, &work),
         Command::Held => clean::held(&home, &var),
         Command::Restore { number } => clean::restore(&home, &var, number),
         Command::Drop { number, yes } => clean::drop_held(&home, &var, number, yes),
@@ -297,18 +329,6 @@ fn count(n: u64) -> String {
     out
 }
 
-/// In thousands, like Finder and most disk makers.
-fn bytes(n: u64) -> String {
-    let mut value = n as f64;
-    for unit in ["B", "KB", "MB", "GB"] {
-        if value < 999.5 {
-            return if unit == "B" || value >= 99.95 { format!("{value:.0} {unit}") } else { format!("{value:.1} {unit}") };
-        }
-        value /= 1000.0;
-    }
-    format!("{value:.1} TB")
-}
-
 fn ago(changed: Option<u64>) -> String {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let Some(days) = changed.map(|t| now.saturating_sub(t) / 86400) else { return String::new() };
@@ -327,18 +347,6 @@ mod tests {
 
     #[test]
     fn numbers_read_well() {
-        for (n, want) in [
-            (0, "0 B"),
-            (999, "999 B"),
-            (1000, "1.0 KB"),
-            (99_949, "99.9 KB"),
-            (123_456, "123 KB"),
-            (999_600, "1.0 MB"),
-            (12_340_000_000, "12.3 GB"),
-            (4_200_000_000_000, "4.2 TB"),
-        ] {
-            assert_eq!(bytes(n), want);
-        }
         for (n, want) in [(0, "0"), (999, "999"), (1000, "1,000"), (1_234_567, "1,234,567")] {
             assert_eq!(count(n), want);
         }

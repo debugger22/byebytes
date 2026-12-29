@@ -5,6 +5,7 @@ group = "rebuild"
 at.macos = ["~/Library/Developer/Xcode/DerivedData"]
 each = true
 contains = ["info.plist", "Build", "Index.noindex", "*.pcm", "Session.modulevalidation"]
+made_by = ["xcodebuild"]
 restore = "Build the project in Xcode"
 
 [[rule]]
@@ -27,6 +28,7 @@ name = "Simulator caches"
 group = "rebuild"
 at.macos = ["~/Library/Developer/CoreSimulator/Caches"]
 contains = ["dyld"]
+made_by = ["xcodebuild"]
 restore = "Start a simulator"
 
 [[rule]]
@@ -55,6 +57,7 @@ beside = ["Package.swift"]
 contains = ["workspace-state.json", "checkouts", "artifacts", "debug", "release"]
 git_ignored = true
 repos_inside = true
+made_by = ["swift"]
 restore = "swift build"
 
 [[rule]]

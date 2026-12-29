@@ -37,28 +37,27 @@ Measured on one developer's Mac, read-only apart from throwaway test projects.
 
 ## 3. How it is put together
 
-Three programs share one engine:
+Three programs share one engine and one history file:
 
 ```
-byebytes (window, GPUI) ──┐
-                          ├── local socket ──► byebytes-agent ──► engine ──► disk
-byebytes (command line) ──┘                    tray, schedule,      │
-                                               only writer          └──► history.db (SQLite)
+byebytes-app (window, GPUI) ──┐
+                              ├── starts ──► byebytes ──► engine ──► disk
+byebytes-agent (tray, timer) ─┘                             └──► history.db (SQLite)
 ```
 
-- **The agent does all removal.** If the window crashes or is closed, a cleanup finishes or stops cleanly.
-- **The window is a client.** It draws state and sends requests. It never deletes anything.
-- **The command line uses the agent** when it is running, and otherwise runs the engine itself behind a lock, so it also works on servers and machines with no graphics.
+- **Only `byebytes` removes anything.** If the window or the agent crashes or is closed, a cleanup finishes or stops cleanly.
+- **The window and the agent are clients.** They read the history file and start `byebytes`. They never delete anything.
+- **Only one cleanup runs at a time,** because the engine holds a lock while it works. The command line works on servers and machines with no graphics.
+- **The agent stays small.** A scan needs a lot of memory, and all of it is given back when that program ends.
 
 | Crate | Job |
 |---|---|
-| `bb-rules` | Reads, checks and matches rules. Verifies signatures |
+| `bb-rules` | Reads, checks and matches rules |
 | `bb-scan` | Walks disks in parallel, measures sizes, collects evidence |
-| `bb-engine` | Builds the plan, applies Keep, runs removal, holds and schedules |
-| `bb-platform` | Everything specific to one OS: files in use, power and idle state, start at login, notifications, free space |
-| `bb-store` | SQLite history, settings and migrations |
-| `bb-ipc` | Messages between window, command line and agent |
-| `byebytes-agent`, `byebytes-app`, `byebytes-cli` | The three programs |
+| `bb-engine` | Builds the plan, applies Keep, runs removal, holds and restores |
+| `bb-platform` | Everything specific to one OS: files in use, power and idle state, free space |
+| `bb-store` | SQLite history, settings, journal and format changes |
+| `byebytes`, `byebytes-agent`, `byebytes-app` | The three programs |
 
 ### Folders
 
@@ -67,7 +66,7 @@ The app is one repo. The landing page has its own.
 ```
 byebytes/
 ├── apps/        desktop (window), agent, cli
-├── crates/      bb-rules, bb-scan, bb-engine, bb-platform, bb-store, bb-ipc
+├── crates/      bb-rules, bb-scan, bb-engine, bb-platform, bb-store
 ├── rules/       cleaning rules and their test folders, open source
 ├── assets/      the icons the app needs to build
 ├── packaging/   installers and signing for each system
@@ -75,7 +74,7 @@ byebytes/
 └── docs/
 ```
 
-**Main libraries** (current versions checked today): `gpui` 0.3.0, `gpui-component` 1.2.0, `rusqlite` 0.44, `interprocess` 2.4, `minisign-verify` 0.3, `tray-icon` 0.29 on macOS and Windows, `ksni` 0.4 on Linux, where it uses 4 MB instead of 79. `gpui-component` requires exactly GPUI 0.3.0, so the two are pinned and upgraded together.
+**Main libraries** (current versions checked today): `gpui` 0.3.0, `gpui-component` 1.2.0, `rusqlite` 0.44, `tray-icon` 0.29 on macOS and Windows, `ksni` 0.4 on Linux, where it uses 4 MB instead of 79. `gpui-component` requires exactly GPUI 0.3.0, so the two are pinned and upgraded together.
 
 ## 4. Safety rules
 
@@ -160,8 +159,7 @@ The "Ask the database" box opens the file read-only with a time limit, so no que
 | Check | When | Cost |
 |---|---|---|
 | Free space | Every minute, and at once if macOS sends a warning | Too small to measure |
-| What changed | Every hour, using the system's change log | About a second |
-| Full scan | Once a day, when the computer is idle and plugged in | Target: under a minute |
+| Full scan | Every hour when plugged in, once a day on battery, and never more than 1% of the time | About 40 seconds for 4 million files, at the lowest priority |
 
 Checks wait while a build is running or low-power mode is on. A missed check runs once, later.
 
@@ -183,7 +181,7 @@ Checks wait while a build is running or low-power mode is on. A missed check run
 | It has built up | 10 GB or more of the safest items | "31 GB of old build files can go." |
 | Space is dropping fast | 20 GB lost in an hour | "You lost 24 GB in the last hour. Most of it is in relay/target." |
 
-The buttons are **Clean 31 GB** and **Look inside**. At most one notification a day, unless space is low. If you dismiss "it has built up" twice, it waits until there is twice as much. Every limit can be changed or turned off.
+The buttons are **Clean 31 GB** and **Look inside**. At most one notification a day, unless space is low, and "it has built up" at most once a week. With a schedule that one is off, because it cleans by itself. If you dismiss "it has built up" twice, it waits until there is twice as much. Every limit can be changed or turned off.
 
 ### What counts as highest confidence
 One click means no review, so all of these must be true:
@@ -251,6 +249,8 @@ Plan, Keep, last-moment checks, journal, 7-day hold, restore, and `byebytes clea
 Background agent, start at login, daily, weekly and monthly runs, hourly checks, system signals, quick-cleanup notifications, "What ate my disk?", "Make room", space goal, tray, SQLite.
 
 **Done when:** it idles under 25 MB of memory with no measurable CPU use, and a missed run (asleep or switched off) happens once, later, not several times. In a simulated month, notifications stay within their limits and the Clean button never removes anything the notification did not count.
+
+**So far:** the agent, its schedule, the space goal, the notifications and the commands `schedule`, `need`, `grew` and `agent` work. It idles at 14 MB on macOS with no measurable processor use, and simulated months are part of the tests. Still to do: try the notifications and login start by hand on each system, and use the change logs instead of a full scan every hour.
 
 ### Phase 4: The app
 Every designed screen in GPUI: Clean up, Look inside, Keep, Worktrees, Stats, Schedule, Rules, and the tray panel.

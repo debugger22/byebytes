@@ -29,6 +29,16 @@ Without a folder, `scan` looks through your whole home folder. Add `--all` to li
 
 `clean` takes only what your next build makes again. Add `--downloads`, `--worktrees` or `--look` for more. Worktrees, and anything that needs a look first, go on hold for 7 days: `held` lists them and `restore` puts one back. `keep` protects a folder for good.
 
+To let it work by itself, build both programs and turn on the background agent. It sits in the menu bar or tray, warns you before the disk is full, and cleans only if you give it a schedule:
+
+```sh
+cargo build --release
+target/release/byebytes agent on
+target/release/byebytes schedule weekly     # or daily, monthly, off
+target/release/byebytes need 40G            # make room for something now
+target/release/byebytes grew                # what grew since yesterday
+```
+
 ## How it stays safe
 
 <table>
@@ -61,7 +71,7 @@ More are planned in the [rules catalog](docs/rules-catalog.md). Each rule is a [
 
 ## What comes next
 
-Scheduled cleanups, a warning before your disk fills up, and the app itself. The [plan](PLAN.md) has the details.
+The app itself, and rules for more tools. The [plan](PLAN.md) has the details.
 
 ## Licence
 

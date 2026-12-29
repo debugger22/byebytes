@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*", "apps/cli"]
+members = ["apps/agent", "crates/*", "apps/cli"]
 exclude = ["spikes"]
 resolver = "3"
 
@@ -21,12 +21,23 @@ clap = { version = "4", features = ["derive"] }
 libc = "0.2"
 rayon = "1"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+block2 = "0.6"
+jiff = "1"
+ksni = { version = "0.4", default-features = false, features = ["zruntime", "blocking"] }
+notify-rust = "4.19"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-user-notifications = "0.3"
+png = "0.18"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
+tao = "0.38"
+tauri-winrt-notification = "0.9"
 toml = "1"
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+tray-icon = "0.29"
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Power", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

@@ -17,6 +17,7 @@ folder = [".next"]
 beside = ["package.json"]
 contains = ["build-manifest.json", "BUILD_ID", "server", "cache", "trace", "dev", "types"]
 git_ignored = true
+made_by = ["node", "bun", "deno"]
 restore = "next build, or start the dev server"
 
 [[rule]]
@@ -26,6 +27,7 @@ group = "rebuild"
 folder = [".nuxt", ".output", ".svelte-kit", ".astro", ".angular", ".parcel-cache", ".expo", ".turbo", ".vite", ".docusaurus"]
 beside = ["package.json"]
 git_ignored = true
+made_by = ["node", "bun", "deno"]
 restore = "Build the project, or start its dev server"
 
 [[rule]]
@@ -38,6 +40,7 @@ npm_script = "build"
 # Video and document projects also write to out, and those files may be the finished work.
 contains = ["index.html", "*.js", "*.mjs", "*.cjs", "*.d.ts", "*/index.html", "*/*.js", "*/*.mjs", "*/*.cjs"]
 git_ignored = true
+made_by = ["node", "bun", "deno"]
 restore = "Run the project's build script"
 
 [[rule]]

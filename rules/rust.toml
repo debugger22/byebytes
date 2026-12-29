@@ -6,6 +6,7 @@ folder = ["target"]
 beside = ["Cargo.toml"]
 contains = ["CACHEDIR.TAG", ".rustc_info.json"]
 git_ignored = true
+made_by = ["cargo"]
 restore = "cargo build"
 
 [[rule]]
@@ -14,6 +15,7 @@ name = "Rust target folders"
 group = "rebuild"
 setting = "cargo-target-dir"
 contains = ["CACHEDIR.TAG", ".rustc_info.json"]
+made_by = ["cargo"]
 restore = "cargo build, in each project that uses it"
 
 [[rule]]

@@ -71,6 +71,10 @@ pub struct Rule {
     /// Git repos inside are normal here. For any other rule, finding one means someone has to look.
     #[serde(default)]
     pub repos_inside: bool,
+    /// Programs that can make it again. One of them must be installed, or be in the project, before
+    /// Byebytes offers this in one click.
+    #[serde(default)]
+    pub made_by: Vec<String>,
     /// The tool that made these keeps its own list of them, so only that tool may remove one.
     #[serde(default)]
     pub tool_only: bool,

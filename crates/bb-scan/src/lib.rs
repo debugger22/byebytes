@@ -298,6 +298,11 @@ impl<'a> Scanner<'a> {
         self.rules.rules().iter().find(|r| r.id == rule).map(|r| r.group)
     }
 
+    /// The programs that can make something again.
+    pub fn made_by(&self, rule: &str) -> &[String] {
+        self.rules.rules().iter().find(|r| r.id == rule).map_or(&[], |r| &r.made_by)
+    }
+
     /// Whether only the tool that made something may remove it.
     pub fn is_tool_only(&self, rule: &str) -> bool {
         self.rules.rules().iter().any(|r| r.id == rule && r.tool_only)

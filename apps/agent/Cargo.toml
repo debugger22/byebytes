@@ -1,0 +1,40 @@
+[package]
+name = "byebytes-agent"
+description = "Waits for a good moment to clean, and warns before the disk is full"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bb-platform.workspace = true
+bb-store.workspace = true
+jiff.workspace = true
+serde_json.workspace = true
+png.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+tao.workspace = true
+tray-icon.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2.workspace = true
+objc2.workspace = true
+objc2-foundation.workspace = true
+objc2-user-notifications.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+tauri-winrt-notification.workspace = true
+
+# On Linux, tray-icon loads GTK and uses 79 MB. ksni speaks to the desktop directly, with 4 MB.
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni.workspace = true
+notify-rust.workspace = true

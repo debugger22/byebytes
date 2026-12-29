@@ -7,6 +7,7 @@
 
 mod files;
 mod hold;
+mod sure;
 mod users;
 
 use bb_platform::FileId;
@@ -14,10 +15,12 @@ use bb_rules::Group;
 use bb_scan::{Item, Report, Scanner, Worktree};
 use bb_store::{Keep, NewRemoval, Removal, State, Store};
 use std::{
+    collections::HashSet,
     fmt, fs,
     path::{Path, PathBuf},
 };
 
+pub use bb_platform::data_folder;
 pub use bb_store;
 
 const DAY: u64 = 24 * 60 * 60;
@@ -69,8 +72,14 @@ pub struct Choice {
     pub worktrees: bool,
     /// Only these rules, or `worktree`. Empty means all.
     pub rules: Vec<String>,
-    /// Only things that nothing changed for this many days.
+    /// Only things in projects that nobody worked on for this many days.
     pub unused_days: u64,
+    /// Only these exact folders.
+    pub only: Option<HashSet<PathBuf>>,
+    /// Only what is safe enough for one click. See `sure.rs`.
+    pub sure: bool,
+    /// Stop when this much is free again. The safest and oldest things go first.
+    pub enough: Option<u64>,
     /// Hold everything, even what a build makes again.
     pub hold_all: bool,
     pub hold_days: u64,
@@ -78,7 +87,19 @@ pub struct Choice {
 
 impl Default for Choice {
     fn default() -> Self {
-        Self { inside: vec![], downloads: false, look: false, worktrees: false, rules: vec![], unused_days: 0, hold_all: false, hold_days: 7 }
+        Self {
+            inside: vec![],
+            downloads: false,
+            look: false,
+            worktrees: false,
+            rules: vec![],
+            unused_days: 0,
+            only: None,
+            sure: false,
+            enough: None,
+            hold_all: false,
+            hold_days: 7,
+        }
     }
 }
 
@@ -139,6 +160,10 @@ pub struct Plan {
     pub kept: Vec<PathBuf>,
     /// Left out because only the tool that made them may remove them.
     pub tool_only: Vec<PathBuf>,
+    /// Stop when this much is free again.
+    pub enough: Option<u64>,
+    sure: bool,
+    unused_days: u64,
     hold_days: u64,
 }
 
@@ -192,11 +217,14 @@ impl Engine {
         &self.store
     }
 
+    pub fn store_mut(&mut self) -> &mut Store {
+        &mut self.store
+    }
+
     /// Choose from what a scan found. Nothing is touched.
     pub fn plan(&self, report: &Report, choice: &Choice, scanner: &Scanner<'_>) -> Result<Plan> {
         let keeps = self.store.keeps()?;
-        let mut plan = Plan { hold_days: choice.hold_days, ..Plan::default() };
-        let now = bb_store::now();
+        let mut plan = Plan { hold_days: choice.hold_days, enough: choice.enough, sure: choice.sure, unused_days: choice.unused_days, ..Plan::default() };
         let items = report.items.iter().filter(|i| match i.group {
             Group::Rebuild => true,
             Group::Download => choice.downloads,
@@ -207,9 +235,12 @@ impl Engine {
         // Build files inside a worktree go first, so the worktree is held without them.
         for target in items.cloned().map(Target::Item).chain(trees.cloned().map(Target::Worktree)) {
             let wanted = choice.rules.is_empty() || choice.rules.iter().any(|r| r == target.rule());
-            let unused = target.size().changed.is_none_or(|t| now.saturating_sub(t) >= choice.unused_days * DAY);
             let inside = choice.inside.is_empty() || choice.inside.iter().any(|f| target.path().starts_with(f));
-            if !wanted || !unused || !inside {
+            let named = choice.only.as_ref().is_none_or(|only| only.contains(target.path()));
+            if !wanted || !inside || !named {
+                continue;
+            }
+            if sure::used_recently(target.path(), target.size().changed, &self.home, choice.unused_days).is_some() {
                 continue;
             }
             if scanner.is_tool_only(target.rule()) {
@@ -220,11 +251,36 @@ impl Engine {
                 plan.kept.push(target.path().to_owned());
                 continue;
             }
+            if choice.sure && self.not_sure(&target, scanner).is_some() {
+                continue;
+            }
             let Some(id) = bb_platform::identity(target.path()) else { continue };
             let hold = choice.hold_all || matches!(&target, Target::Worktree(_)) || matches!(&target, Target::Item(i) if i.group == Group::Look);
             plan.entries.push(Planned { target, hold, id });
         }
+        if let Some(enough) = choice.enough {
+            // What is held frees nothing yet, so it does not help here.
+            plan.entries.retain(|e| !e.hold);
+            plan.entries.sort_by_key(|e| (matches!(&e.target, Target::Item(i) if i.group != Group::Rebuild), e.target.size().changed));
+            let mut sum = 0;
+            plan.entries.retain(|e| {
+                let wanted = sum < enough && e.target.size().frees > 0;
+                sum += if wanted { e.target.size().frees } else { 0 };
+                wanted
+            });
+        }
         Ok(plan)
+    }
+
+    /// Whether something is safe enough to offer in one click.
+    pub fn is_sure(&self, item: &Item, scanner: &Scanner<'_>) -> bool {
+        self.not_sure(&Target::Item(item.clone()), scanner).is_none()
+    }
+
+    fn not_sure(&self, target: &Target, scanner: &Scanner<'_>) -> Option<&'static str> {
+        let Target::Item(item) = target else { return Some("is a worktree") };
+        let removed = self.store.last_removed(&item.path).ok()?;
+        sure::why_not(item, scanner.made_by(&item.rule), &self.home, removed)
     }
 
     /// Carry out a plan, one folder at a time. Everything is checked again first.
@@ -232,7 +288,7 @@ impl Engine {
         let free = |path: &Path| bb_platform::free_space(path).map(|(free, _)| free);
         let cleanup = self.store.start_cleanup(free(&self.home))?;
         for entry in &plan.entries {
-            let outcome = match self.remove_one(cleanup, entry, plan.hold_days, scanner) {
+            let outcome = match self.remove_one(cleanup, entry, plan, scanner) {
                 Ok(outcome) => outcome,
                 Err(Error::Refused(reason)) => Outcome::Skipped { reason },
                 Err(e) => return Err(e),
@@ -243,7 +299,7 @@ impl Engine {
         Ok(())
     }
 
-    fn remove_one(&mut self, cleanup: i64, entry: &Planned, hold_days: u64, scanner: &Scanner<'_>) -> Result<Outcome> {
+    fn remove_one(&mut self, cleanup: i64, entry: &Planned, plan: &Plan, scanner: &Scanner<'_>) -> Result<Outcome> {
         let refuse = |why: &str| Err(Error::Refused(why.to_owned()));
         let path = entry.target.path();
         if bb_platform::identity(path) != Some(entry.id) {
@@ -264,6 +320,14 @@ impl Engine {
             Target::Worktree(w) => scanner.check_worktree(w).map(Target::Worktree),
         }
         .map_err(Error::Refused)?;
+        if plan.sure
+            && let Some(why) = self.not_sure(&fresh, scanner)
+        {
+            return refuse(why);
+        }
+        if let Some(why) = sure::used_recently(path, fresh.size().changed, &self.home, plan.unused_days) {
+            return refuse(why);
+        }
         if fresh.size().changed.is_some_and(|t| bb_store::now().saturating_sub(t) < JUST_NOW) {
             return refuse("changed in the last minute, so something may be using it");
         }
@@ -284,7 +348,7 @@ impl Engine {
             number: entry.id.number,
             files: fresh.size().files,
             frees: fresh.size().frees,
-            hold_until: entry.hold.then(|| bb_store::now() + hold_days * DAY),
+            hold_until: entry.hold.then(|| bb_store::now() + plan.hold_days * DAY),
         };
         let name = path.file_name().unwrap_or_default().to_owned();
         let removal = self.store.plan_removal(cleanup, &what, |id| holding.join(id.to_string()).join(name))?;
@@ -479,6 +543,11 @@ fn id_of(removal: &Removal) -> FileId {
     FileId { device: removal.what.device, number: removal.what.number }
 }
 
+/// Whether the Keep list covers something a scan found.
+pub fn is_item_kept(keeps: &[Keep], item: &Item) -> bool {
+    keeps_match(keeps, &item.path, &item.rule, None)
+}
+
 fn is_kept(keeps: &[Keep], target: &Target) -> bool {
     keeps_match(keeps, target.path(), target.rule(), target.repo())
 }
@@ -495,17 +564,5 @@ fn keeps_match(keeps: &[Keep], path: &Path, rule: &str, repo: Option<&Path>) -> 
 fn stop_at(step: &str) {
     if cfg!(debug_assertions) && std::env::var("BYEBYTES_STOP_AT").is_ok_and(|s| s == step) {
         std::process::exit(99);
-    }
-}
-
-/// Where Byebytes keeps its history on each system.
-pub fn data_folder(home: &Path, var: &dyn Fn(&str) -> Option<String>) -> PathBuf {
-    let from = |name: &str| var(name).map(PathBuf::from).filter(|p| p.is_absolute());
-    if cfg!(target_os = "macos") {
-        home.join("Library/Application Support/Byebytes")
-    } else if cfg!(windows) {
-        from("LOCALAPPDATA").unwrap_or_else(|| home.join("AppData/Local")).join("Byebytes")
-    } else {
-        from("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share")).join("byebytes")
     }
 }

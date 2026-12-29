@@ -1,6 +1,10 @@
 //! The few things that differ between macOS, Windows and Linux. This is the only crate allowed to
-//! use `unsafe`, and nothing in it changes a file.
+//! use `unsafe`, apart from the macOS notifications in the agent. Nothing in it changes a file.
 #![allow(unsafe_code)]
+
+mod machine;
+
+pub use machine::{Machine, go_background, wait_for_disk_signal};
 
 use std::{
     ffi::OsString,
@@ -284,6 +288,40 @@ pub fn belongs_to_us(meta: &Metadata) -> bool {
     }
 }
 
+/// In thousands, like Finder and most disk makers.
+pub fn bytes(n: u64) -> String {
+    let mut value = n as f64;
+    for unit in ["B", "KB", "MB", "GB"] {
+        if value < 999.5 {
+            return if unit == "B" || value >= 99.95 { format!("{value:.0} {unit}") } else { format!("{value:.1} {unit}") };
+        }
+        value /= 1000.0;
+    }
+    format!("{value:.1} TB")
+}
+
+/// Where Byebytes keeps its history on each system.
+pub fn data_folder(home: &Path, var: &dyn Fn(&str) -> Option<String>) -> PathBuf {
+    let from = |name: &str| var(name).map(PathBuf::from).filter(|p| p.is_absolute());
+    if cfg!(target_os = "macos") {
+        home.join("Library/Application Support/Byebytes")
+    } else if cfg!(windows) {
+        from("LOCALAPPDATA").unwrap_or_else(|| home.join("AppData/Local")).join("Byebytes")
+    } else {
+        from("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share")).join("byebytes")
+    }
+}
+
+/// Create a folder that only this user can open.
+pub fn create_private(path: &Path) -> std::io::Result<()> {
+    #[allow(unused_mut)]
+    let mut how = std::fs::DirBuilder::new();
+    how.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut how, 0o700);
+    how.create(path)
+}
+
 /// Whether this runs as root. Always false on Windows, where many people work as administrator.
 pub fn is_root() -> bool {
     #[cfg(unix)]
@@ -549,6 +587,22 @@ pub fn run(command: &mut Command, input: Option<Vec<u8>>, limit: Duration) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sizes_read_well() {
+        for (n, want) in [
+            (0, "0 B"),
+            (999, "999 B"),
+            (1000, "1.0 KB"),
+            (99_949, "99.9 KB"),
+            (123_456, "123 KB"),
+            (999_600, "1.0 MB"),
+            (12_340_000_000, "12.3 GB"),
+            (4_200_000_000_000, "4.2 TB"),
+        ] {
+            assert_eq!(bytes(n), want);
+        }
+    }
 
     #[test]
     fn this_program_is_seen_with_what_it_uses() {

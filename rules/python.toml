@@ -16,6 +16,7 @@ group = "rebuild"
 folder = [".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".nox"]
 contains = ["CACHEDIR.TAG", ".gitignore"]
 git_ignored = true
+made_by = ["python3", "python", "uv"]
 restore = "The tool makes it again on its next run"
 
 [[rule]]

@@ -8,6 +8,7 @@ contains = ["intermediates", "outputs", "tmp", "classes", "libs", "kotlin", "gen
 # A release build, and the file needed to read its crash reports.
 look_if = ["outputs/mapping/*elease/mapping.txt", "outputs/bundle/*elease/*.aab", "outputs/apk/*elease/*.apk", "outputs/apk/*/release/*.apk"]
 git_ignored = true
+made_by = ["gradlew", "gradle"]
 restore = "./gradlew build"
 
 [[rule]]
@@ -18,6 +19,7 @@ folder = [".gradle"]
 beside = ["settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts", "gradlew"]
 contains = ["*/fileHashes", "buildOutputCleanup", "file-system.probe", "vcs-1"]
 git_ignored = true
+made_by = ["gradlew", "gradle"]
 restore = "./gradlew build"
 
 [[rule]]
@@ -28,6 +30,7 @@ folder = [".cxx"]
 beside = ["build.gradle", "build.gradle.kts"]
 contains = ["Debug", "RelWithDebInfo", "Release", "tools", "cmake"]
 git_ignored = true
+made_by = ["gradlew", "gradle"]
 restore = "./gradlew build"
 
 [[rule]]

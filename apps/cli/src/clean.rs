@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-type Var<'a> = &'a dyn Fn(&str) -> Option<String>;
+pub type Var<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 #[derive(Args)]
 pub struct Options {
@@ -30,7 +30,7 @@ pub struct Options {
     /// Only what this rule finds. Can be repeated. `byebytes rules` lists them
     #[arg(long, value_name = "RULE")]
     only: Vec<String>,
-    /// Only what nothing has changed for this many days
+    /// Only in projects that nobody worked on for this many days
     #[arg(long, value_name = "DAYS", default_value_t = 0)]
     unused: u64,
     /// Put everything on hold, so all of it can come back
@@ -45,13 +45,42 @@ pub struct Options {
     /// Do not ask first
     #[arg(long)]
     yes: bool,
+    /// Stop when this much is free again.
+    #[arg(skip)]
+    enough: Option<u64>,
 }
 
-fn open(home: &Path, var: Var<'_>) -> Result<Engine, String> {
-    // Tests set these, so that a mistake in one can never reach a real folder.
-    let test = |name| if cfg!(debug_assertions) { var(name).map(PathBuf::from) } else { None };
-    let data = test("BYEBYTES_DATA").unwrap_or_else(|| bb_engine::data_folder(home, var));
-    Engine::open(&data, home, test("BYEBYTES_ONLY_INSIDE")).map_err(|e| e.to_string())
+impl Options {
+    /// Make room for something, with whatever is safest and oldest.
+    pub fn need(size: u64, yes: bool) -> Self {
+        Self {
+            folders: vec![],
+            downloads: true,
+            worktrees: false,
+            look: false,
+            only: vec![],
+            unused: 0,
+            hold: false,
+            hold_days: 7,
+            dry_run: false,
+            yes,
+            enough: Some(size),
+        }
+    }
+}
+
+/// Where the history is.
+pub fn data(home: &Path, var: Var<'_>) -> PathBuf {
+    test(var, "BYEBYTES_DATA").unwrap_or_else(|| bb_engine::data_folder(home, var))
+}
+
+/// Tests set these, so that a mistake in one can never reach a real folder.
+fn test(var: Var<'_>, name: &str) -> Option<PathBuf> {
+    if cfg!(debug_assertions) { var(name).map(PathBuf::from) } else { None }
+}
+
+pub fn open(home: &Path, var: Var<'_>) -> Result<Engine, String> {
+    Engine::open(&data(home, var), home, test(var, "BYEBYTES_ONLY_INSIDE")).map_err(|e| e.to_string())
 }
 
 /// Ask a person. Without one, the answer is no.
@@ -79,8 +108,10 @@ pub fn clean(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, options: Options)
         rules: options.only,
         unused_days: options.unused,
         hold_all: options.hold,
+        enough: options.enough,
         hold_days: options.hold_days,
         inside: inside.clone(),
+        ..Choice::default()
     };
     let mut engine = open(home, var)?;
     let paint = Paint::for_terminal();
@@ -109,6 +140,12 @@ pub fn clean(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, options: Options)
     let list = describe(&plan, home, paint);
     if plan.entries.is_empty() {
         return Ok(out + &list + "Nothing to clean here.\n");
+    }
+    if let Some(enough) = options.enough {
+        let found: u64 = plan.entries.iter().map(|e| e.target.size().frees).sum();
+        if found < enough {
+            let _ = writeln!(out, "Only {} can go without losing anything. `byebytes scan` shows what else there is.\n", bytes(found));
+        }
     }
     if options.dry_run {
         return Ok(out + &list + "Nothing was changed.\n");

@@ -84,7 +84,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup target add ${{ matrix.target }}
-      - run: cargo build --release --locked --package byebytes --target ${{ matrix.target }}
+      - run: cargo build --release --locked --package byebytes --package byebytes-agent --target ${{ matrix.target }}
         env:
           # Windows: no separate C++ runtime to install.
           RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
@@ -93,11 +93,11 @@ jobs:
           mkdir "$FILE"
           cp LICENSE README.md "$FILE"
           if [ "$RUNNER_OS" = Windows ]; then
-            cp "target/${{ matrix.target }}/release/byebytes.exe" "$FILE"
+            cp target/${{ matrix.target }}/release/byebytes{,-agent}.exe "$FILE"
             "$FILE/byebytes.exe" --version
             7z a "$FILE.zip" "$FILE"
           else
-            cp "target/${{ matrix.target }}/release/byebytes" "$FILE"
+            cp target/${{ matrix.target }}/release/byebytes{,-agent} "$FILE"
             "$FILE/byebytes" --version
             tar czf "$FILE.tar.gz" "$FILE"
           fi
@@ -129,11 +129,13 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET: "12.0"
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          cargo build --release --locked --package byebytes --target aarch64-apple-darwin --target x86_64-apple-darwin
+          cargo build --release --locked --package byebytes --package byebytes-agent --target aarch64-apple-darwin --target x86_64-apple-darwin
           mkdir "$FILE"
           cp LICENSE README.md "$FILE"
-          lipo -create -output "$FILE/byebytes" target/{aarch64,x86_64}-apple-darwin/release/byebytes
-          lipo "$FILE/byebytes" -verify_arch arm64 x86_64
+          for program in byebytes byebytes-agent; do
+            lipo -create -output "$FILE/$program" target/{aarch64,x86_64}-apple-darwin/release/$program
+            lipo "$FILE/$program" -verify_arch arm64 x86_64
+          done
           "$FILE/byebytes" --version
       - name: Sign
         if: github.ref_type == 'tag'
@@ -161,7 +163,8 @@ jobs:
             exit 1
           fi
           codesign --force --options runtime --timestamp --identifier dev.byebytes.cli --sign "$identity" "$FILE/byebytes"
-          codesign --verify --strict --verbose=2 "$FILE/byebytes"
+          codesign --force --options runtime --timestamp --identifier dev.byebytes.agent --sign "$identity" "$FILE/byebytes-agent"
+          codesign --verify --strict --verbose=2 "$FILE/byebytes" "$FILE/byebytes-agent"
       - name: Pack
         run: ditto -c -k --keepParent "$FILE" "$FILE.zip"
       - name: Have Apple check it

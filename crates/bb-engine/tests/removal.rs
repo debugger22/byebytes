@@ -292,7 +292,9 @@ fn choices_are_followed() {
     write(&s.code("web/.gitignore"), "node_modules\n");
     write(&s.code("web/node_modules/.package-lock.json"), "{}");
     git(&s.code("web"), &["init", "-q"]);
-    age(&s.code("web"), 20);
+    git(&s.code("web"), &["add", ".gitignore"]);
+    git(&s.code("web"), &["commit", "-qm", "first"]);
+    quiet(&s.code("web"), 20);
     let engine = s.engine();
     let paths = |choice: &Choice| {
         let mut all: Vec<PathBuf> = s.plan(&engine, choice).entries.iter().map(|e| e.target.path().to_owned()).collect();
@@ -305,6 +307,74 @@ fn choices_are_followed() {
     assert_eq!(paths(&Choice { inside: vec![app], ..s.choice() }), std::slice::from_ref(&a));
     assert_eq!(paths(&Choice { unused_days: 10, ..s.choice() }), std::slice::from_ref(&n));
     assert_eq!(paths(&Choice { rules: vec!["node-modules".into()], ..s.choice() }), [n]);
+}
+
+/// Make a project look as if nobody worked on it, Git's own files included.
+fn quiet(app: &Path, days: u64) {
+    age(app, days);
+    let then = SystemTime::now() - Duration::from_secs(days * 86400);
+    for name in [".git/index", ".git/HEAD", ".git/logs/HEAD"] {
+        fs::OpenOptions::new().append(true).open(app.join(name)).unwrap().set_modified(then).unwrap();
+    }
+    // `cargo` comes with the project here, so the test does not depend on this computer.
+    write(&app.join(if cfg!(windows) { "cargo.exe" } else { "cargo" }), "");
+    age(app, days);
+}
+
+#[test]
+fn one_click_takes_only_what_is_surely_idle() {
+    let s = Setup::new();
+    let idle = s.project("idle");
+    let (busy_build, busy_project, no_tool) = (s.project("busy-build"), s.project("busy-project"), s.project("no-tool"));
+    for app in [&idle, &busy_build, &busy_project, &no_tool] {
+        quiet(app, 20);
+    }
+    age(&busy_build.join("target"), 5);
+    write(&busy_project.join("notes.txt"), "today");
+    write(&s.code("web/package.json"), "{}");
+    let mut engine = s.engine();
+    let sure = Choice { sure: true, ..s.choice() };
+    let paths = |plan: &Plan| {
+        let mut all: Vec<_> = plan.entries.iter().map(|e| e.target.path().to_owned()).collect();
+        all.sort();
+        all
+    };
+    assert_eq!(paths(&s.plan(&engine, &sure)), [idle.join("target"), no_tool.join("target")]);
+
+    // Only what was offered, even when more has become idle since.
+    let offered = Choice { only: Some([idle.join("target")].into()), ..sure.clone() };
+    let plan = s.plan(&engine, &offered);
+    assert_eq!(paths(&plan), [idle.join("target")]);
+    // Someone starts to work on it between the offer and the click.
+    write(&idle.join("src/new.rs"), "");
+    write(&idle.join("todo"), "");
+    assert!(skipped(&s.run(&mut engine, &plan)[0].1).contains("worked on"));
+    fs::remove_file(idle.join("todo")).unwrap();
+    assert!(matches!(s.run(&mut engine, &plan)[0].1, Outcome::Removed { .. }));
+
+    // It comes back at once, so it is in use, however old its files say they are.
+    s.build(&idle);
+    age(&idle.join("target"), 20);
+    assert_eq!(paths(&s.plan(&engine, &sure)), [no_tool.join("target")]);
+}
+
+#[test]
+fn making_room_stops_when_there_is_enough() {
+    let s = Setup::new();
+    for (name, days) in [("new", 3), ("oldest", 30), ("old", 20)] {
+        let app = s.project(name);
+        write(&app.join("target/debug/big"), &"x".repeat(200_000));
+        age(&app.join("target"), days);
+    }
+    let engine = s.engine();
+    let names = |enough| {
+        let plan = s.plan(&engine, &Choice { enough: Some(enough), ..s.choice() });
+        plan.entries.iter().map(|e| e.target.path().parent().unwrap().file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(names(1), ["oldest"]);
+    assert_eq!(names(300_000), ["oldest", "old"]);
+    assert_eq!(names(u64::MAX), ["oldest", "old", "new"]);
+    assert!(names(0).is_empty());
 }
 
 #[test]

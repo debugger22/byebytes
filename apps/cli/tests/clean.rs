@@ -2,6 +2,7 @@
 //! settings, and is told to refuse anything outside.
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
+use bb_engine::bb_store::{self, AlertKind, Store};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -17,7 +18,11 @@ struct Setup {
 fn write(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
-    let old = SystemTime::now() - Duration::from_secs(86400);
+    make_old(path, 1);
+}
+
+fn make_old(path: &Path, days: u64) {
+    let old = SystemTime::now() - Duration::from_secs(days * 86400);
     fs::OpenOptions::new().append(true).open(path).unwrap().set_modified(old).unwrap();
 }
 
@@ -238,4 +243,96 @@ fn a_stop_while_holding_a_worktree_is_sorted_out() {
         }
         old();
     }
+}
+
+/// A project that nobody worked on for a month, with a build folder of `size` bytes.
+fn idle_project(s: &Setup, name: &str, size: usize) -> PathBuf {
+    let app = s.base.join("home/code").join(name);
+    write(&app.join("Cargo.toml"), "[package]");
+    write(&app.join(".gitignore"), "target/\n");
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["add", "."]);
+    git(&app, &["commit", "-qm", "first"]);
+    write(&app.join("target/CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55");
+    write(&app.join("target/debug/app"), &"x".repeat(size));
+    write(&app.join(if cfg!(windows) { "cargo.exe" } else { "cargo" }), "");
+    for file in ["Cargo.toml", ".gitignore", "cargo", "cargo.exe", ".git/index", ".git/HEAD", ".git/logs/HEAD", "target/CACHEDIR.TAG", "target/debug/app"] {
+        if app.join(file).exists() {
+            make_old(&app.join(file), 30);
+        }
+    }
+    app
+}
+
+impl Setup {
+    fn store(&self) -> Store {
+        let var = |name: &str| (name == "LOCALAPPDATA").then(|| self.base.join("home/AppData/Local").to_string_lossy().into_owned());
+        Store::open(&bb_platform::data_folder(&self.base.join("home"), &var).join("history.db")).unwrap()
+    }
+}
+
+/// The agent's jobs: look, offer, clean exactly that, keep a goal, and end what was held.
+#[test]
+fn the_agents_work_stays_within_what_was_agreed() {
+    let s = Setup::new();
+    let (small, large) = (idle_project(&s, "small", 300_000), idle_project(&s, "large", 900_000));
+    let text = s.ok(&["work", "scan"]);
+    let store = s.store();
+    let scan = store.last_scan().unwrap().unwrap();
+    let sure: Vec<_> = store.found(scan.id).unwrap().into_iter().filter(|f| f.sure).collect();
+    assert_eq!(sure.iter().map(|f| f.path.clone()).collect::<Vec<_>>(), [large.join("target"), small.join("target")]);
+    assert!(text.contains(&sure.iter().map(|f| f.frees).sum::<u64>().to_string()), "{text}");
+    drop(store);
+
+    // The offer had only one of them in it.
+    let alert = s.store().add_alert(bb_store::now(), AlertKind::BuiltUp, &sure[1..]).unwrap();
+    let old = s.store().add_alert(bb_store::now() - 2 * 86400, AlertKind::BuiltUp, &sure).unwrap();
+    assert_ne!(s.run("", &["work", "offer", &old.id.to_string()]).0, 0, "an old offer is refused");
+    assert_ne!(s.run("", &["work", "offer", "99"]).0, 0);
+    assert!(large.join("target").exists() && small.join("target").exists());
+    s.ok(&["work", "offer", &alert.id.to_string()]);
+    assert!(large.join("target").exists() && !small.join("target").exists() && s.app().join("target").exists());
+
+    // Nothing is missing from the goal, so nothing goes. Then a goal that cannot be met.
+    s.ok(&["work", "make-room"]);
+    assert!(large.join("target").exists());
+    assert!(s.ok(&["schedule", "--keep-free", "9999T"]).contains("agent on"));
+    s.ok(&["work", "make-room"]);
+    assert!(!large.join("target").exists(), "this one is surely idle");
+    assert!(s.app().join("target").exists(), "this one was used yesterday");
+
+    // The scheduled cleanup skips it too, until someone allows newer projects.
+    assert!(s.ok(&["schedule", "weekly", "--keep-free", "off"]).contains("Sundays"));
+    s.ok(&["work", "clean"]);
+    assert!(s.app().join("target").exists());
+    s.ok(&["schedule", "--unused", "0"]);
+    s.ok(&["work", "clean"]);
+    assert!(!s.app().join("target").exists());
+    assert!(s.tree().exists(), "a schedule never takes worktrees");
+    assert!(s.held().is_empty());
+    s.check_project();
+}
+
+#[test]
+fn a_hold_ends_by_itself_only_when_it_is_over() {
+    let s = Setup::new();
+    let args = s.clean(&["--yes", "--hold"]);
+    s.ok(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    s.ok(&["work", "end-holds"]);
+    assert_eq!(s.held().len(), 1);
+    s.store().end_hold_for_test(1);
+    s.ok(&["work", "end-holds"]);
+    assert!(s.held().is_empty());
+}
+
+#[test]
+fn growth_shows_up() {
+    let s = Setup::new();
+    assert!(s.ok(&["grew"]).contains("nothing to compare"));
+    s.ok(&["work", "scan"]);
+    assert!(s.ok(&["grew"]).contains("only one scan"));
+    write(&s.app().join("target/debug/big"), &"x".repeat(5_000_000));
+    s.ok(&["work", "scan"]);
+    let text = s.ok(&["grew"]);
+    assert!(text.contains("target") && text.contains("+5."), "{text}");
 }
