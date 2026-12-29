@@ -1,0 +1,51 @@
+name: Build
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  phase-0:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS ARM64, os: macos-15 }
+          - { name: macOS x64, os: macos-15-intel }
+          - { name: Windows x64, os: windows-2025 }
+          - { name: Windows ARM64, os: windows-11-arm }
+          - { name: Linux x64, os: ubuntu-22.04 }
+          - { name: Linux ARM64, os: ubuntu-22.04-arm }
+    defaults:
+      run:
+        shell: bash
+        working-directory: spikes
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libfontconfig-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev xvfb mesa-vulkan-drivers libvulkan1
+      - name: Build
+        run: cargo build --release --locked
+      # These machines have no graphics card, so this shows whether GPUI can still open a window.
+      - name: Open the panel and draw the map
+        continue-on-error: true
+        env:
+          SPIKE_SECONDS: 6
+        run: |
+          run=""; [ "$RUNNER_OS" = Linux ] && run="xvfb-run -a"
+          SPIKE_MODE=panel $run ./target/release/spike-map
+          $run ./target/release/spike-map
