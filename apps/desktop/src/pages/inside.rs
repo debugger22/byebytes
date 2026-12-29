@@ -426,8 +426,10 @@ impl Shell {
 
     fn whole_kind(&self, kind: &Kind, found: &[usize]) -> impl IntoElement {
         let t = &self.theme;
-        let rows: Vec<&Row> = found.iter().filter_map(|r| self.model.rows.get(*r)).collect();
-        let lines = rows.iter().map(|r| Slice { name: r.shown.clone(), note: ago(r.changed, now()), used: r.frees, group: group_number(kind.group) }).collect();
+        // Its own sum is known already. With 100,000 folders, adding them up for every frame would show.
+        let sum = if found.len() == kind.rows.len() { kind.sum } else { self.model.sum_of(found) };
+        let one = |r: &Row| Slice { name: r.shown.clone(), note: ago(r.changed, now()), used: r.frees, group: group_number(kind.group) };
+        let lines = first_few(found, sum.all, |r| self.model.rows.get(*r).map(one));
         div()
             .flex()
             .flex_col()
@@ -437,7 +439,7 @@ impl Shell {
                     .flex()
                     .flex_col()
                     .gap(px(4.))
-                    .child(self.group_head(&kind.name, &self.model.sum_of(found)))
+                    .child(self.group_head(&kind.name, &sum))
                     .child(say_code("group-how", &super::clean::how(kind), t.ink2).text_size(px(LEAD))),
             )
             .child(self.slices(&kind.name, lines, false))
@@ -452,11 +454,11 @@ impl Shell {
             Some(p) => (format!("Last used {last}. Everything here can be made again."), short(p, &self.env.home)),
             None => ("Caches and tools that no single project owns.".into(), String::new()),
         };
-        let lines = rows.iter().map(|r| {
-            let kind = self.model.kinds.get(r.kind);
+        let lines = first_few(&rows, sum.all, |r| {
+            let kind = self.model.kinds.get(r.kind)?;
             let inside = bundle.project.as_ref().and_then(|p| r.path.strip_prefix(p).ok());
             let name = inside.map_or_else(|| r.shown.clone(), |p| p.display().to_string());
-            Slice { name, note: kind.map(|k| k.name.clone()).unwrap_or_default(), used: r.frees, group: kind.map_or(0, |k| group_number(k.group)) }
+            Some(Slice { name, note: kind.name.clone(), used: r.frees, group: group_number(kind.group) })
         });
         let project = bundle.project.clone();
         let is_kept = sum.left() == 0;
@@ -487,7 +489,7 @@ impl Shell {
                     .when(!name.is_empty(), |d| d.child(mono(name).text_color(t.ink2)))
                     .child(say("group-how", if is_kept { "You keep all of it.".into() } else { about }).text_size(px(LEAD)).text_color(t.ink2)),
             )
-            .child(self.slices(&bundle.name, lines.collect(), true))
+            .child(self.slices(&bundle.name, lines, true))
             .children(buttons)
     }
 
@@ -551,25 +553,16 @@ impl Shell {
             _ => return div().h(px(120.)).child(quiet("Looking inside", t)).into_any_element(),
         };
         let name = |p: &bb_scan::Part| p.name.as_ref().map_or("Loose files".into(), |n| n.display().to_string());
-        let lines = parts.iter().map(|p| Slice { name: name(p), note: many(p.size.files, "file"), used: p.size.used, group }).collect();
+        let one = |p: &bb_scan::Part| Slice { name: name(p), note: many(p.size.files, "file"), used: p.size.used, group };
+        let lines = first_few(&parts, parts.iter().map(|p| p.size.used).sum(), |p| Some(one(p)));
         self.slices(&row.shown, lines, false).into_any_element()
     }
 
     /// Something as blocks, by what is in it, with a line for each of the largest.
-    fn slices(&self, whole: &str, mut lines: Vec<Slice>, by_group: bool) -> impl IntoElement {
+    fn slices(&self, whole: &str, lines: Vec<Slice>, by_group: bool) -> impl IntoElement {
         let t = &self.theme;
         let total: u64 = lines.iter().map(|l| l.used).sum();
-        let unit = [1u64, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000]
-            .map(|mb| mb * 1_000_000)
-            .into_iter()
-            .find(|u| total / u <= BLOCKS)
-            .unwrap_or(10_000_000_000);
-        // Up to six by name, and the rest together.
-        if lines.len() > 7 {
-            let rest = lines.split_off(6);
-            let group = rest.first().map_or(0, |l| l.group);
-            lines.push(Slice { name: String::new(), note: format!("and {} more", count(rest.len() as u64)), used: rest.iter().map(|l| l.used).sum(), group });
-        }
+        let unit = one_block(total);
         // From one end of the group's colours to the other, or each in the colour of its own group.
         let last = (lines.len().max(2) - 1) as f32;
         let color = |i: usize, group: usize| {
@@ -717,6 +710,31 @@ struct Slice {
     group: usize,
 }
 
+/// How much one block stands for: 1, 2 or 5 MB, or 10, 100, 1000 and so on times that.
+/// However much there is, there are never many more than `BLOCKS` of them.
+fn one_block(total: u64) -> u64 {
+    let mut unit = 1_000_000;
+    loop {
+        for times in [1, 2, 5] {
+            if total / (unit * times) <= BLOCKS {
+                return unit * times;
+            }
+        }
+        unit *= 10;
+    }
+}
+
+/// Up to six by name, and the rest together. This runs for every frame, so it looks at no more than those.
+fn first_few<T>(all: &[T], total: u64, one: impl Fn(&T) -> Option<Slice>) -> Vec<Slice> {
+    let few = if all.len() > 7 { 6 } else { all.len() };
+    let mut lines: Vec<Slice> = all.iter().take(few).filter_map(&one).collect();
+    if let Some(next) = all.get(few).and_then(one) {
+        let used = total.saturating_sub(lines.iter().map(|l| l.used).sum());
+        lines.push(Slice { name: String::new(), note: format!("and {} more", count((all.len() - few) as u64)), used, group: next.group });
+    }
+    lines
+}
+
 pub fn radio(on: bool, t: &crate::theme::Theme) -> impl IntoElement {
     div()
         .flex_none()
@@ -768,4 +786,27 @@ fn fact_mark(note: bool, color: gpui::Hsla) -> impl IntoElement {
     )
     .flex_none()
     .size(px(16.))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn there_are_never_too_many_blocks() {
+        const MB: u64 = 1_000_000;
+        assert_eq!([0, 3 * MB, 11_200 * MB].map(one_block), [MB, MB, 100 * MB]);
+        for total in [1, 999 * MB, 157_000 * MB, 1_120_000_000 * MB, u64::MAX] {
+            assert!(total / one_block(total) <= BLOCKS, "{total}");
+        }
+    }
+
+    #[test]
+    fn the_rest_is_one_line() {
+        let one = |used: &u64| Some(Slice { name: "a".into(), note: String::new(), used: *used, group: 0 });
+        let of = |all: &[u64]| first_few(all, all.iter().sum(), one).iter().map(|l| (l.name.len(), l.used)).collect::<Vec<_>>();
+        assert_eq!(of(&[]), []);
+        assert_eq!(of(&[7, 6, 5, 4, 3, 2, 1]).len(), 7);
+        assert_eq!(of(&[8, 7, 6, 5, 4, 3, 2, 1]), [(1, 8), (1, 7), (1, 6), (1, 5), (1, 4), (1, 3), (0, 3)]);
+    }
 }

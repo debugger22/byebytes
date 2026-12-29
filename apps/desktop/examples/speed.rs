@@ -1,4 +1,4 @@
-//! How long the window takes to open, and to draw while a long list scrolls. It opens a real window
+//! How long the window takes to open, and to draw while the map changes and a long list scrolls. It opens a real window
 //! for a moment.
 //!
 //!     cargo run --release -p byebytes-app --example speed -- 100000
@@ -8,8 +8,11 @@
 mod common;
 
 use byebytes_app::{open, prepare, shell::Shell};
-use gpui::{App, Entity, Window, point, px};
-use std::{fs, time::Instant};
+use gpui::{App, AppContext, Window, point, px};
+use std::{
+    fs,
+    time::{Duration, Instant},
+};
 
 const FRAMES: usize = 240;
 
@@ -33,39 +36,54 @@ fn main() {
         let opened = open(env, 1280., 900., cx);
         cx.spawn(async move |cx| {
             let window = opened.await.unwrap();
-            window.update(cx, |_, window, cx| wait(start, cx.entity(), window)).unwrap();
+            // Until the last scan is on the screen. This does not wait for the system to ask for a frame,
+            // because a window behind others is never asked.
+            while !cx.update_window(window.into(), |_, window, cx| draw_first(start, window, cx)).unwrap() {
+                cx.background_executor().timer(Duration::from_millis(1)).await;
+            }
+            cx.update_window(window.into(), |_, window, cx| draw_more(window, cx)).unwrap();
         })
         .detach();
     });
 }
 
-/// Until the first frame that shows the last scan.
-fn wait(start: Instant, shell: Entity<Shell>, window: &mut Window) {
-    window.refresh();
-    window.on_next_frame(move |window, cx| {
-        if shell.read(cx).model.rows.is_empty() {
-            return wait(start, shell, window);
-        }
-        println!("open with {} rows: {} ms", shell.read(cx).model.rows.len(), start.elapsed().as_millis());
-        shell.update(cx, |s, cx| s.look_inside(0, None, window, cx));
+fn draw_first(start: Instant, window: &mut Window, cx: &mut App) -> bool {
+    let rows = window.root::<Shell>().flatten().unwrap().read(cx).model.rows.len();
+    if rows > 0 {
         window.draw(cx).clear(cx);
-        scroll(&shell, window, cx);
-    });
+        println!("open with {rows} rows: {} ms", start.elapsed().as_millis());
+    }
+    rows > 0
 }
 
-/// Only the work of drawing. The system decides how often a window in the background is shown.
-fn scroll(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) {
-    let mut times = vec![];
-    for frame in 0..FRAMES {
+fn draw_more(window: &mut Window, cx: &mut App) {
+    let shell = window.root::<Shell>().flatten().unwrap();
+    measure("map", window, cx, |frame, cx| {
+        shell.update(cx, |s, cx| {
+            s.point_at(Some(frame % s.map.tiles.len()), cx);
+            cx.notify();
+        });
+    });
+    shell.update(cx, |s, cx| s.look_inside(0, None, window, cx));
+    window.draw(cx).clear(cx);
+    measure("list", window, cx, |frame, cx| {
         shell.update(cx, |s, cx| {
             s.list.scroll.0.borrow().base_handle.set_offset(point(px(0.), px(-(frame as f32) * 700.)));
             cx.notify();
         });
+    });
+    cx.quit();
+}
+
+/// Only the work of drawing. The system decides how often a window in the background is shown.
+fn measure(what: &str, window: &mut Window, cx: &mut App, change: impl Fn(usize, &mut App)) {
+    let mut times = vec![];
+    for frame in 0..FRAMES {
+        change(frame, cx);
         let start = Instant::now();
         window.draw(cx).clear(cx);
         times.push(start.elapsed());
     }
     times.sort();
-    println!("drawing: middle {:?}, 1 in 100 over {:?}, longest {:?}", times[FRAMES / 2], times[FRAMES * 99 / 100], times[FRAMES - 1]);
-    cx.quit();
+    println!("{what}: middle {:?}, 1 in 100 over {:?}, longest {:?}", times[FRAMES / 2], times[FRAMES * 99 / 100], times[FRAMES - 1]);
 }
