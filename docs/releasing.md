@@ -21,11 +21,13 @@ The workflow reads these secrets from the `release` environment, which only vers
 | `APPLE_API_KEY_ID` | The ID of that key |
 | `APPLE_API_ISSUER` | The issuer ID shown above the list of keys |
 
-Set each one with `gh secret set <name> --env release --repo debugger22/byebytes`, which asks for the value without showing it. For the two files:
+Two commands set all five. Run them yourself, on the Mac that has the certificate. Neither shows or saves a secret.
 
 ```sh
-base64 -i certificate.p12 | gh secret set APPLE_CERTIFICATE_P12 --env release --repo debugger22/byebytes
-gh secret set APPLE_API_KEY_P8 --env release --repo debugger22/byebytes < AuthKey_XXXXXXXXXX.p8
+packaging/macos/add-signing-secrets.sh certificate
+packaging/macos/add-signing-secrets.sh api-key ~/Downloads/AuthKey_XXXXXXXXXX.p8
 ```
+
+The first needs a Developer ID Application certificate in your keychain, which only the Account Holder can [create](https://developer.apple.com/account/resources/certificates/add). Choose the G2 type. The second needs a team key with the Developer role, from Users and Access, then Integrations, in [App Store Connect](https://appstoreconnect.apple.com/access/integrations/api). Apple lets you download that file only once.
 
 Windows builds are not signed yet, so Windows may warn people the first time they run one.
