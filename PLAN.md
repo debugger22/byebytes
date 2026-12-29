@@ -75,7 +75,7 @@ byebytes/
 └── docs/
 ```
 
-**Main libraries** (current versions checked today): `gpui` 0.3.0, `gpui-component` 1.2.0, `rusqlite` 0.44, `interprocess` 2.4, `minisign-verify` 0.3, `tray-icon` 0.29 on macOS and Windows, `ksni` 0.4 on Linux to avoid pulling in GTK. `gpui-component` requires exactly GPUI 0.3.0, so the two are pinned and upgraded together.
+**Main libraries** (current versions checked today): `gpui` 0.3.0, `gpui-component` 1.2.0, `rusqlite` 0.44, `interprocess` 2.4, `minisign-verify` 0.3, `tray-icon` 0.29 on macOS and Windows, `ksni` 0.4 on Linux, where it uses 4 MB instead of 79. `gpui-component` requires exactly GPUI 0.3.0, so the two are pinned and upgraded together.
 
 ## 4. Safety rules
 
@@ -227,6 +227,8 @@ Small throwaway programs, to find problems before anything depends on them.
 
 **Done when:** the map holds 60 frames a second, the panel opens in under 300 ms, and each gap has a decided fallback.
 
+**So far:** done on macOS and mostly on Linux. Windows, Linux x64 and the notification buttons still need a real run. See [the results](spikes/RESULTS.md).
+
 ### Phase 1: Scan, read-only
 Scanner, rule engine, honest sizes, and `byebytes scan`. The code that deletes does not exist yet.
 
@@ -292,7 +294,7 @@ No one can promise zero crashes. This is the standard:
 | Risk | Plan |
 |---|---|
 | GPUI is pre-1.0 and changes between releases | Pin versions and keep all logic outside the window, so only `byebytes-app` is exposed |
-| Linux without a usable graphics driver | The command line and agent work without the window |
+| Linux without a usable graphics driver | The window detects it and shows a still map. The command line and agent work without the window |
 | A tool changes where it keeps files | Cloud rules, plus a weekly automated check against new tool releases |
 | A bad rule reaches everyone | Report-only by default, signed, tested against look-alikes, and withdrawable |
 | Paths such as `node_modules` exceed Windows' old length limit | Long-path handling from the first commit, with tests |
