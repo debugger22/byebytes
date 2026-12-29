@@ -2,8 +2,9 @@
 
 use crate::{
     control::{Follow, control},
+    fade::{self, REST},
     input::{Input, Typed},
-    map::{Map, Place, Rest, State},
+    map::{Lights, Map, Place, Rest, State},
     model::{Bundle, Fate, From, Model, Row, Wishes},
     parts::Click,
     stats::Stats,
@@ -17,10 +18,11 @@ use bb_engine::{
 use bb_rules::{Group, RuleSet};
 use bb_scan::{Part, Report};
 use gpui::{
-    App, AppContext, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyBinding, Role, SharedString, Subscription, Toggled,
-    UniformListScrollHandle, Window, WindowAppearance, WindowControlArea, actions, canvas, div, point, prelude::*, px, size,
+    App, AppContext, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyBinding, Role, SharedString, Subscription, Task,
+    Toggled, UniformListScrollHandle, Window, WindowAppearance, WindowControlArea, actions, canvas, div, point, prelude::*, px, size,
 };
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     rc::Rc,
@@ -236,6 +238,7 @@ pub struct Shell {
     pub known: Known,
     pub map: Map,
     pub place: Place,
+    pub lights: Rc<RefCell<Lights>>,
     /// The map is out of date, but tiles are still leaving it.
     late: bool,
     /// The tile that the pointer or the keyboard is on.
@@ -255,6 +258,9 @@ pub struct Shell {
     pub sleepy: Option<PathBuf>,
     pub waking: Option<Waking>,
     pub hover: Option<usize>,
+    /// What the pointer is on right now. The page answers to it once it rests there.
+    aim: Aim,
+    rest: Option<Task<()>>,
     pub list: List,
     pub find: Entity<Input>,
     pub add: Entity<Input>,
@@ -279,6 +285,18 @@ pub struct Shell {
     beating: bool,
     focus: FocusHandle,
     _watch: Vec<Subscription>,
+}
+
+/// What the pointer can be on, when more than its own colour answers to it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Aim {
+    #[default]
+    Nothing,
+    /// By what it says, because the map may change in the meantime.
+    Tile(SharedString),
+    Kind(usize),
+    Day(usize),
+    Month(usize),
 }
 
 /// Turn a method into something a button can call.
@@ -342,6 +360,7 @@ impl Shell {
             known: Known { settings, ..Known::default() },
             map: Map::default(),
             place: Place::default(),
+            lights: Rc::default(),
             late: false,
             over: None,
             disk: (0, 0),
@@ -356,6 +375,8 @@ impl Shell {
             sleepy: None,
             waking: None,
             hover: None,
+            aim: Aim::Nothing,
+            rest: None,
             list: List {
                 open: HashSet::new(),
                 by_age: false,
@@ -535,12 +556,63 @@ impl Shell {
         }
     }
 
-    pub fn point_at(&mut self, tile: Option<usize>, cx: &mut Context<Self>) {
-        if tile != self.over {
-            self.over = tile;
-            self.hover = tile.and_then(|i| self.map.tiles.get(i)).and_then(|t| t.kind);
-            cx.notify();
+    /// Someone moved the pointer. A page full of things that change when it only passes through would flicker,
+    /// so nothing happens before it rests. That goes for leaving too, or every gap between two tiles would show.
+    pub fn aim(&mut self, at: Aim, cx: &mut Context<Self>) {
+        if self.aim == at {
+            return;
         }
+        // Along a curve there is nothing to flicker, so the line stays with the pointer.
+        let follows = matches!((&self.aim, &at), (Aim::Day(_), Aim::Day(_)));
+        self.aim = at;
+        if follows {
+            if self.rest.is_none() {
+                self.look_now(cx);
+            }
+            return;
+        }
+        self.rest = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(REST).await;
+            let _ = this.update(cx, |this, cx| this.look_now(cx));
+        }));
+    }
+
+    /// The pointer came to this, or left it. When it is on something else already, leaving says nothing new.
+    pub fn aim_if(&mut self, over: bool, at: Aim, cx: &mut Context<Self>) {
+        if over {
+            self.aim(at, cx);
+        } else if self.aim == at {
+            self.aim(Aim::Nothing, cx);
+        }
+    }
+
+    /// Answer to what the pointer is on, without waiting any longer.
+    pub fn look_now(&mut self, cx: &mut Context<Self>) {
+        self.rest = None;
+        (self.hover, self.over, self.day, self.month) = (None, None, None, None);
+        match &self.aim {
+            Aim::Nothing => {}
+            Aim::Tile(says) => {
+                self.over = self.map.tiles.iter().position(|t| t.says == *says);
+                self.hover = self.over.and_then(|i| self.map.tiles.get(i)).and_then(|t| t.kind);
+            }
+            Aim::Kind(kind) => (self.topic, self.hover) = (Topic::Kind(*kind), Some(*kind)),
+            Aim::Day(day) => self.day = Some(*day),
+            Aim::Month(month) => self.month = Some(*month),
+        }
+        cx.notify();
+    }
+
+    /// Point at a tile at once, as the keyboard does.
+    pub fn point_at(&mut self, tile: Option<usize>, cx: &mut Context<Self>) {
+        self.aim = tile.and_then(|i| self.map.tiles.get(i)).map_or(Aim::Nothing, |t| Aim::Tile(t.says.clone()));
+        self.look_now(cx);
+    }
+
+    /// Another page, or a cleanup. What the pointer was on is gone.
+    fn look_away(&mut self) {
+        (self.aim, self.rest) = (Aim::Nothing, None);
+        (self.hover, self.over, self.day, self.month) = (None, None, None, None);
     }
 
     /// Leave out what a tile stands for, or take it along. What cannot be ticked is explained below the map.
@@ -680,7 +752,7 @@ impl Shell {
                 self.problem = None;
                 self.page = Page::Clean;
                 self.inside = false;
-                (self.hover, self.over) = (None, None);
+                self.look_away();
                 self.map.expect(&self.model);
                 self.beat(cx);
             }
@@ -968,7 +1040,8 @@ impl Shell {
 
     /// Open the long list, sorted by kind or by project.
     pub fn inside_by(&mut self, project: bool, cx: &mut Context<Self>) {
-        (self.page, self.inside, self.hover, self.over) = (Page::Clean, true, None, None);
+        (self.page, self.inside) = (Page::Clean, true);
+        self.look_away();
         self.find.update(cx, |input, cx| input.set("", cx));
         self.group_by(project, cx);
     }
@@ -995,7 +1068,8 @@ impl Shell {
     }
 
     pub fn find_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        (self.page, self.inside, self.hover, self.over) = (Page::Clean, true, None, None);
+        (self.page, self.inside) = (Page::Clean, true);
+        self.look_away();
         window.focus(&gpui::Focusable::focus_handle(&self.find, cx), cx);
         self.go_to(self.list.at, cx);
     }
@@ -1180,7 +1254,7 @@ impl Shell {
         self.palette = None;
         self.page = page;
         self.inside = false;
-        (self.hover, self.over) = (None, None);
+        self.look_away();
         if matches!(page, Page::Stats | Page::Schedule) {
             self.read_stats(cx);
             if page == Page::Stats && self.answer.is_none() {
@@ -1217,7 +1291,7 @@ impl Shell {
             )
             .child(div().id("pages").role(Role::TabList).aria_label("Pages").flex().gap(px(4.)).children(Page::ALL.iter().enumerate().map(
                 |(i, (page, name))| {
-                    let (page, now, ink) = (*page, self.page == *page, t.ink);
+                    let (page, now) = (*page, self.page == *page);
                     control(("page", i), Role::Tab, *name, t)
                         .aria_selected(now)
                         .occlude()
@@ -1227,7 +1301,7 @@ impl Shell {
                         .cursor_pointer()
                         // The same weight for all of them, so nothing moves when another one is chosen.
                         .font_weight(FontWeight::MEDIUM)
-                        .map(|d| if now { d.bg(hover) } else { d.text_color(t.ink2).hover(move |s| s.bg(hover).text_color(ink)) })
+                        .map(|d| if now { d.bg(hover) } else { d.text_color(t.ink2).child(fade::hover(hover, 8.)) })
                         .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
                         .child(*name)
                 },
@@ -1252,7 +1326,7 @@ impl Shell {
                     .text_size(px(theme::SMALL))
                     .text_color(t.ink2)
                     .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
+                    .child(fade::hover(hover, 6.))
                     .on_click(on(cx, |this, window, cx| this.open_palette(window, cx)))
                     .child(SharedString::from(crate::pages::shortcut("K"))),
             )
@@ -1266,7 +1340,7 @@ impl Shell {
         let choices = [(Shade::Dark, "Dark"), (Shade::Light, "Light"), (Shade::Computer, "Same as the computer")];
         div().id("shade").role(Role::RadioGroup).aria_label("Colours").occlude().flex().flex_none().gap(px(2.)).children(choices.into_iter().enumerate().map(
             |(i, (shade, name))| {
-                let (is_on, hover) = (shade == now, t.hover);
+                let is_on = shade == now;
                 control(("shade", i), Role::RadioButton, name, t)
                     .aria_toggled(if is_on { Toggled::True } else { Toggled::False })
                     .aria_position_in_set(i + 1)
@@ -1277,7 +1351,7 @@ impl Shell {
                     .justify_center()
                     .rounded(px(7.))
                     .cursor_pointer()
-                    .map(|d| if is_on { d.bg(t.chosen) } else { d.hover(move |s| s.bg(hover)) })
+                    .map(|d| if is_on { d.bg(t.chosen) } else { d.child(fade::hover(t.hover, 7.)) })
                     .on_click(on(cx, move |this, window, cx| this.choose_shade(shade, window, cx)))
                     .child(shade_icon(shade, if is_on { t.on_chosen } else { t.ink2 }))
             },

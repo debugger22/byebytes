@@ -3,6 +3,7 @@
 
 use crate::{
     control::{Control, control},
+    fade,
     theme::{CODE, HEADING, LEAD, MONO, SMALL, Theme, glow},
 };
 use gpui::{
@@ -24,19 +25,19 @@ pub enum Look {
 
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, look: Look, on: bool, t: &Theme, click: Click) -> Control {
     let label = label.into();
-    let (hover, dark) = (t.hover, t.dark);
+    let dark = t.dark;
     let base = control(id, Role::Button, label.clone(), t).flex().flex_none().items_center().justify_center().font_weight(FontWeight::SEMIBOLD);
     let base = match look {
         Look::Main => {
             let base = base.h(px(48.)).px(px(24.)).rounded(px(12.)).text_size(px(LEAD)).font_weight(FontWeight::BOLD);
             if on { base.bg(t.main_button()).text_color(t.on_button).shadow(glow(t.button_shadow, 14., 4.)) } else { base.bg(t.hover) }
         }
-        Look::Plain => base.h(px(40.)).px(px(16.)).rounded(px(12.)).border_1().border_color(t.free).hover(move |s| s.bg(hover)),
+        Look::Plain => base.h(px(40.)).px(px(16.)).rounded(px(12.)).border_1().border_color(t.free).child(fade::hover(t.hover, 11.)),
         Look::Solid => {
             let base = base.h(px(40.)).px(px(22.)).rounded(px(12.));
             if on { base.bg(t.ink).text_color(t.bg) } else { base.bg(t.hover) }
         }
-        Look::Small => base.h(px(30.)).px(px(12.)).rounded(px(8.)).border_1().border_color(t.free).text_size(px(SMALL)).hover(move |s| s.bg(hover)),
+        Look::Small => base.h(px(30.)).px(px(12.)).rounded(px(8.)).border_1().border_color(t.free).text_size(px(SMALL)).child(fade::hover(t.hover, 7.)),
     };
     let base = if on {
         base.cursor_pointer().on_click(click).active(move |s| s.opacity(if dark { 0.8 } else { 0.7 }))
@@ -139,7 +140,7 @@ pub fn segments<T: Copy + PartialEq + 'static>(
         .border_1()
         .border_color(t.free)
         .children(choices.iter().enumerate().map(|(i, (value, name))| {
-            let (value, on, hover, pick) = (*value, *value == now, t.hover, pick.clone());
+            let (value, on, pick) = (*value, *value == now, pick.clone());
             control(("choice", i), Role::RadioButton, SharedString::from((*name).to_owned()), t)
                 .aria_toggled(if on { Toggled::True } else { Toggled::False })
                 .aria_position_in_set(i + 1)
@@ -152,7 +153,7 @@ pub fn segments<T: Copy + PartialEq + 'static>(
                 .text_size(px(SMALL))
                 .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
-                .map(|d| if on { d.bg(t.chosen).text_color(t.on_chosen) } else { d.text_color(t.ink2).hover(move |s| s.bg(hover)) })
+                .map(|d| if on { d.bg(t.chosen).text_color(t.on_chosen) } else { d.text_color(t.ink2).child(fade::hover(t.hover, 7.)) })
                 .on_click(move |_, window, cx| pick(value, window, cx))
                 .child(SharedString::from((*name).to_owned()))
         }))

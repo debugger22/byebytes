@@ -10,6 +10,7 @@ macro_rules! main_key {
 
 mod blocks;
 pub mod control;
+mod fade;
 mod files;
 mod input;
 pub mod map;

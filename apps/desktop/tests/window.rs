@@ -483,6 +483,53 @@ fn a_click_leaves_out_the_tile_below_the_pointer(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn nothing_flickers_when_the_pointer_only_passes_through(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let mut screen = Screen::open(common::made_up_computer(temp.path(), true), cx);
+    let place = screen.shell.read_with(screen.cx, |s, _| s.place.get());
+    let on_map = |x: f32, y: f32| place.origin + point(place.size.width * x, place.size.height * y);
+    let seen = |screen: &mut Screen| screen.shell.read_with(screen.cx, |s, _| (s.over, s.hover, s.topic));
+    let go = |screen: &mut Screen, to, ms| {
+        screen.cx.simulate_mouse_move(to, None, Modifiers::default());
+        screen.cx.executor().advance_clock(Duration::from_millis(ms));
+        screen.cx.run_until_parked();
+    };
+    let before = seen(&mut screen);
+    // Across the whole map, and down the list on the left.
+    for i in 0..30 {
+        go(&mut screen, on_map(i as f32 / 30., 0.3), 16);
+        assert_eq!(seen(&mut screen), before);
+    }
+    for i in 0..30 {
+        go(&mut screen, point(px(150.), px(390. + i as f32 * 10.)), 16);
+        assert_eq!(seen(&mut screen), before);
+    }
+    go(&mut screen, point(px(5.), px(5.)), 200);
+    assert_eq!(seen(&mut screen), before);
+    // It answers as soon as the pointer rests, and stays while it crosses to the next tile.
+    go(&mut screen, on_map(0.1, 0.1), 110);
+    let first = seen(&mut screen);
+    assert!(first.0.is_some() && first.1.is_some());
+    go(&mut screen, on_map(0.354, 0.1), 60);
+    assert_eq!(seen(&mut screen), first);
+    go(&mut screen, on_map(0.40, 0.1), 60);
+    assert_eq!(seen(&mut screen), first);
+    go(&mut screen, on_map(0.401, 0.1), 60);
+    let second = seen(&mut screen);
+    assert!(second.0.is_some() && second.0 != first.0 && second.1 != first.1);
+    // Leaving takes as long as coming.
+    go(&mut screen, point(px(5.), px(5.)), 60);
+    assert_eq!(seen(&mut screen), second);
+    go(&mut screen, point(px(6.), px(5.)), 60);
+    assert_eq!(seen(&mut screen), before);
+    // A click does not wait.
+    let all = screen.going();
+    screen.cx.simulate_mouse_move(on_map(0.1, 0.1), None, Modifiers::default());
+    screen.cx.simulate_click(on_map(0.1, 0.1), Modifiers::default());
+    assert!(screen.going() < all);
+}
+
+#[gpui::test]
 fn stats_answer_questions_and_change_nothing(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let env = common::made_up_computer(temp.path(), true);

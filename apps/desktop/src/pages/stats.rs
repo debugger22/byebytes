@@ -3,9 +3,10 @@
 use super::{line, page, quiet, strong};
 use crate::{
     control::control,
+    fade,
     model::group_names,
     parts::{Look, button, heading, headline, link, path, say, say_code, segments, swatch},
-    shell::{Page, Shell, on},
+    shell::{Aim, Page, Shell, on},
     stats::{DAY, DAYS, Grew, Month, QUESTIONS, Stats, long_day, short_day},
     theme::{HEADING, LEAD, SMALL, TITLE},
     words::{count, exact, many, short, size},
@@ -244,15 +245,11 @@ impl Shell {
                         let along = ((event.position.x - area.left()) / area.size.width.max(px(1.))).clamp(0.0, 1.0);
                         let time = start + (took as f32 * along) as u64;
                         let near = over.samples.iter().enumerate().min_by_key(|(_, s)| s.0.abs_diff(time)).map(|(i, _)| i);
-                        if this.day != near {
-                            this.day = near;
-                            cx.notify();
-                        }
+                        this.aim(near.map_or(Aim::Nothing, Aim::Day), cx);
                     }))
                     .on_hover(cx.listener(|this, inside: &bool, _, cx| {
                         if !inside {
-                            this.day = None;
-                            cx.notify();
+                            this.aim(Aim::Nothing, cx);
                         }
                     }))
                     .child(
@@ -281,7 +278,6 @@ impl Shell {
             if all == 0 { format!("{}: nothing.", m.label) } else { format!("{}: {}. {}.", m.label, size(all), parts.join(", ")) }
         };
         let bars = stats.months.iter().enumerate().map(|(i, m)| {
-            let hover = t.hover;
             div()
                 .id(("month", i))
                 .role(Role::Image)
@@ -295,11 +291,9 @@ impl Shell {
                 .items_center()
                 .justify_end()
                 .gap(px(2.))
-                .when(i == picked, |d| d.bg(hover))
-                .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                    this.month = over.then_some(i);
-                    cx.notify();
-                }))
+                .relative()
+                .child(fade::chosen(i == picked, t.hover, 8.))
+                .on_hover(cx.listener(move |this, over: &bool, _, cx| this.aim_if(*over, Aim::Month(i), cx)))
                 .children([2usize, 1, 0].into_iter().filter_map(|g| {
                     let n = m.removed.get(g).copied().filter(|n| *n > 0)?;
                     Some(div().w(px(24.)).h(px((n as f32 / most as f32 * 160.).max(3.))).rounded(px(3.)).bg(t.mark(g)))
@@ -345,7 +339,6 @@ impl Shell {
         let rows = grew.into_iter().flat_map(|g| &g.folders).enumerate().map(|(i, (folder, kind, group, more))| {
             let at = self.model.rows.iter().position(|r| r.path == *folder);
             let shown = short(folder, &self.env.home);
-            let hover = t.hover;
             control(("grew", i), Role::Button, format!("{shown}, {kind}, {} more", exact(*more)), t)
                 .flex()
                 .items_center()
@@ -353,7 +346,7 @@ impl Shell {
                 .min_h(px(38.))
                 .border_t_1()
                 .border_color(t.line)
-                .when(at.is_some(), |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
+                .when(at.is_some(), |d| d.cursor_pointer().child(fade::hover(t.hover, 0.)))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     let row = at.and_then(|r| Some((r, this.model.rows.get(r)?.kind)));
                     if let Some((row, kind)) = row {

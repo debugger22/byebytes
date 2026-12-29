@@ -138,8 +138,8 @@ fn main() {
             })
             .unwrap();
             settle(&mut cx);
-            // Tiles leave in real time.
-            std::thread::sleep(Duration::from_millis(if *name == "cleaning" { 330 } else { 0 }));
+            // Tiles leave in real time, and so does everything that fades.
+            std::thread::sleep(Duration::from_millis(if ["cleaning", "hover"].contains(name) { 330 } else { 0 }));
             cx.update_window(window.into(), |_, window, cx| {
                 window.root::<Shell>().flatten().unwrap().update(cx, |shell, cx| {
                     shell.problem = None;

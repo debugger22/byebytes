@@ -2,6 +2,7 @@
 
 use super::{line, quiet, strong};
 use crate::{
+    map::Focus,
     parts::{Look, button, headline, link, say},
     shell::{Phase, Shell, on},
     stats::long_day,
@@ -69,7 +70,7 @@ impl Shell {
             .flex_col()
             .child(headline("free", &[format!("{} free", size(free))], 40., t))
             .child(say("words", words).h(px(22.)).mt(px(4.)).text_color(t.ink2))
-            .child(div().mt(px(14.)).child(self.map.draw(self.theme, None, false, self.place.clone())))
+            .child(div().mt(px(14.)).child(self.map.draw(self.theme, Focus::default(), false, self.place.clone(), self.lights.clone())))
             .child(self.clean_button(cx).mt(px(14.)).w_full().h(px(40.)))
             .child(div().flex_1())
             .child(next)

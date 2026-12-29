@@ -4,6 +4,7 @@ use super::{line, quiet, small_heading, strong};
 use crate::{
     blocks::Blocks,
     control::{Follow, control},
+    fade,
     map::group_number,
     model::{Bundle, Fate, Kind, Row, Sum},
     parts::{Look, Tick, button, heading, headline, mono, path, say, say_code, segments, tick_box},
@@ -183,7 +184,6 @@ impl Shell {
     fn entry(&self, at: usize, entry: Entry, cx: &Context<Self>) -> AnyElement {
         let t = &self.theme;
         let now_here = self.list.at == at;
-        let hover = t.hover;
         let base = div()
             .id(("entry", at))
             .role(Role::TreeItem)
@@ -198,7 +198,7 @@ impl Shell {
             .gap(px(12.))
             .px(px(8.))
             .cursor_pointer()
-            .hover(move |s| s.bg(hover));
+            .child(fade::hover(t.hover, 6.));
         let line = match entry {
             Entry::Kind(k) => self.model.kinds.get(k).map(|kind| {
                 let free = kind.sum.all_count - kind.sum.kept_count;

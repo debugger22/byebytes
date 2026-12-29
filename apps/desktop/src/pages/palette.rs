@@ -3,6 +3,7 @@
 
 use crate::{
     control::control,
+    fade,
     model::Bundle,
     parts::say,
     shell::{Entry, Page, Shell, on},
@@ -132,7 +133,6 @@ impl Shell {
         let t = &self.theme;
         let found = self.found(cx);
         let (count, more) = (found.len().min(MOST), found.len().saturating_sub(MOST));
-        let hover = t.hover;
         let rows = found.into_iter().take(MOST).enumerate().map(|(i, one)| {
             let label = if one.note.is_empty() { one.name.clone() } else { format!("{}, {}", one.name, one.note) };
             control(("command", i), Role::ListBoxOption, label, t)
@@ -145,7 +145,7 @@ impl Shell {
                 .px(px(12.))
                 .rounded(px(8.))
                 .cursor_pointer()
-                .map(|d| if i == at { d.bg(t.chosen).text_color(t.on_chosen) } else { d.hover(move |s| s.bg(hover)) })
+                .map(|d| if i == at { d.bg(t.chosen).text_color(t.on_chosen) } else { d.child(fade::hover(t.hover, 8.)) })
                 .on_click(on(cx, move |this, window, cx| this.run_command(i, window, cx)))
                 .child(div().flex_1().min_w_0().truncate().child(SharedString::from(one.name)))
                 .child(div().flex_none().text_size(px(SMALL)).when(i != at, |d| d.text_color(t.ink2)).child(SharedString::from(one.note)))

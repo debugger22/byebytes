@@ -3,10 +3,11 @@
 use super::{line, page, quiet, small_heading};
 use crate::{
     control::{Control, control},
-    map::{SHAPE, State, group_number, strip},
+    fade,
+    map::{Focus, SHAPE, State, group_number, strip},
     model::{Fate, From, Kind, Row},
     parts::{Look, Tick, button, check, heading, headline, link, mono, path, say, say_code, swatch},
-    shell::{Done, Phase, Shell, Topic, Waking, on},
+    shell::{Aim, Done, Phase, Shell, Topic, Waking, on},
     theme::{HEADING, HUGE, LEAD, SMALL, gradient, mix},
     words::{ago, exact, many, size},
 };
@@ -190,7 +191,6 @@ impl Shell {
             () => size(sum.left()),
         };
         let note = if sum.going_count > 0 && sum.going_count < free { format!("{} of {free}", sum.going_count) } else { String::new() };
-        let hover = t.hover;
         let label = format!("{}, {right} {note}", kind.name);
         div()
             .id(("kind", i))
@@ -199,15 +199,9 @@ impl Shell {
             .gap(px(10.))
             .px(px(8.))
             .rounded(px(8.))
-            .when(self.topic == Topic::Kind(i), |d| d.bg(hover))
-            .hover(move |s| s.bg(hover))
-            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                if *over {
-                    this.topic = Topic::Kind(i);
-                }
-                this.hover = over.then_some(i);
-                cx.notify();
-            }))
+            .relative()
+            .child(fade::chosen(self.topic == Topic::Kind(i), t.hover, 8.))
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| this.aim_if(*over, Aim::Kind(i), cx)))
             .child(check(("tick", i), SharedString::from(format!("Remove {}", kind.name)), state, t.mark(group_number(kind.group)), t, {
                 on(cx, move |this, _, cx| this.flip_kind(i, cx))
             }))
@@ -233,7 +227,7 @@ impl Shell {
     /// Something that is not on the map, but can come back.
     fn topic_row(&self, id: &'static str, name: &'static str, right: String, topic: Topic, cx: &Context<Self>) -> impl IntoElement {
         let t = &self.theme;
-        let hover = t.hover;
+        let now = self.topic == topic;
         control(id, Role::Button, format!("{name}, {right}"), t)
             .flex()
             .items_center()
@@ -243,8 +237,7 @@ impl Shell {
             .rounded(px(8.))
             .font_weight(FontWeight::BOLD)
             .cursor_pointer()
-            .when(self.topic == topic, |d| d.bg(hover))
-            .hover(move |s| s.bg(hover))
+            .child(if now { fade::chosen(true, t.hover, 8.).into_any_element() } else { fade::hover(t.hover, 8.).into_any_element() })
             .on_click(on(cx, move |this, _, cx| {
                 this.topic = topic;
                 cx.notify();
@@ -258,15 +251,19 @@ impl Shell {
     fn tiles(&self, cx: &Context<Self>) -> impl IntoElement {
         let t = &self.theme;
         let is_ready = !matches!(self.phase, Phase::Cleaning(_));
-        let over = self.over.filter(|_| is_ready).and_then(|i| self.map.tiles.get(i));
+        let focus = if is_ready { Focus { only: self.hover, over: self.over } } else { Focus::default() };
+        let over = focus.over.and_then(|i| self.map.tiles.get(i));
         let map = control("map", Role::ListBox, "Folders by size. The arrow keys move, Space ticks.", t)
             .w_full()
             .rounded(px(6.))
             .cursor_pointer()
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.point_at(this.map.tile_at(event.position, this.place.get()), cx)))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                let tile = this.map.tile_at(event.position, this.place.get()).and_then(|i| this.map.tiles.get(i));
+                this.aim(tile.map_or(Aim::Nothing, |t| Aim::Tile(t.says.clone())), cx);
+            }))
             .on_hover(cx.listener(|this, over: &bool, _, cx| {
                 if !over {
-                    this.point_at(None, cx);
+                    this.aim(Aim::Nothing, cx);
                 }
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
@@ -278,11 +275,13 @@ impl Shell {
                 }
             }))
             .on_click(on(cx, |this, window, cx| {
+                // A click does not wait until the pointer has rested.
+                this.look_now(cx);
                 if let Some(tile) = this.over {
                     this.flip_tile(tile, window, cx);
                 }
             }))
-            .child(self.map.draw(self.theme, self.hover.filter(|_| is_ready), true, self.place.clone()))
+            .child(self.map.draw(self.theme, focus, true, self.place.clone(), self.lights.clone()))
             .children(over.map(|tile| {
                 let at = tile.at;
                 div()
@@ -297,9 +296,6 @@ impl Shell {
                     .top(relative(at.y))
                     .w(relative(at.w))
                     .h(relative(at.h))
-                    .rounded(px(7.))
-                    .border_2()
-                    .border_color(t.ink)
             }));
         let says = match over {
             Some(tile) => {

@@ -3,6 +3,7 @@
 use super::{page, quiet, small_heading, strong};
 use crate::{
     control::control,
+    fade,
     model::Model,
     parts::{Look, Tick, button, check, heading, headline, link, say, say_code, segments},
     shell::{Page, Shell, on},
@@ -128,7 +129,6 @@ impl Shell {
         ];
         let card = |(i, (every, name, when)): (usize, (Every, &'static str, &'static str))| {
             let now = self.known.settings.clean == every;
-            let hover = t.hover;
             control(("every", i), Role::RadioButton, format!("{name}, {when}"), t)
                 .aria_toggled(if now { Toggled::True } else { Toggled::False })
                 .w(px(182.))
@@ -137,7 +137,7 @@ impl Shell {
                 .border_1()
                 .border_color(if now { t.mark(0) } else { t.free })
                 .when(now, |d| d.bg(t.selected))
-                .when(!now, |d| d.hover(move |s| s.bg(hover)))
+                .when(!now, |d| d.child(fade::hover(t.hover, 11.)))
                 .cursor_pointer()
                 .on_click(on(cx, move |this, _, cx| this.change_settings(|s| s.clean = every, cx)))
                 .child(div().flex().items_center().gap(px(8.)).child(super::inside::radio(now, t)).child(strong(name)))

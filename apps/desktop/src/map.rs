@@ -2,6 +2,7 @@
 //! moment its folder is gone.
 
 use crate::{
+    fade::{Clock, toward},
     model::{Fate, From, Kind, Model, Row},
     theme::{HEADING, LEAD, SMALL, TILE, Theme, mix},
     words::{ago, count, exact, known_as, short, size as amount},
@@ -13,7 +14,7 @@ use gpui::{
     Window, canvas, point, px, quad, size, transparent_black,
 };
 use std::{
-    cell::Cell as Slot,
+    cell::{Cell as Slot, RefCell},
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     rc::Rc,
@@ -38,8 +39,50 @@ const MOVE: f32 = 0.45;
 /// When many folders go at once, their tiles still leave one after the other.
 const NEXT: Duration = Duration::from_millis(24);
 
+/// How much is left of the other kinds while the pointer is on one.
+const DIM: f32 = 0.4;
+
 /// Where the map was drawn last, to tell which tile the pointer is on.
 pub type Place = Rc<Slot<Bounds<Pixels>>>;
+
+/// How bright each kind is, and which tiles have a ring. Both fade from one frame to the next.
+#[derive(Default)]
+pub struct Lights {
+    kinds: HashMap<Option<usize>, f32>,
+    rings: HashMap<SharedString, f32>,
+    clock: Clock,
+}
+
+impl Lights {
+    /// One frame further. It says whether there is more to come.
+    fn step(&mut self, tiles: &[Tile], only: Option<usize>, over: Option<usize>, seconds: f32) -> bool {
+        let mut is_fading = false;
+        let mut fade = |now: &mut f32, to: f32| {
+            *now = toward(*now, to, seconds);
+            is_fading |= *now != to;
+        };
+        tiles.iter().for_each(|t| _ = self.kinds.entry(t.kind).or_insert(1.));
+        for (kind, now) in &mut self.kinds {
+            fade(now, if only.is_none() || only == *kind { 1. } else { DIM });
+        }
+        let over = over.and_then(|i| tiles.get(i)).map(|t| &t.says);
+        over.iter().for_each(|says| _ = self.rings.entry((*says).clone()).or_insert(0.));
+        for (says, now) in &mut self.rings {
+            fade(now, if over == Some(says) { 1. } else { 0. });
+        }
+        self.rings.retain(|says, now| *now > 0. || over == Some(says));
+        is_fading
+    }
+}
+
+/// What to point out on the map.
+#[derive(Clone, Copy, Default)]
+pub struct Focus {
+    /// Everything of another kind steps back.
+    pub only: Option<usize>,
+    /// This tile gets a ring.
+    pub over: Option<usize>,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Spot {
@@ -432,15 +475,19 @@ impl Map {
         steps.map(meets).find_map(|t| t).or(Some(i))
     }
 
-    /// Draw it. With `only`, everything of another kind steps back. The small one in the panel has no words.
-    pub fn draw(&self, t: Theme, only: Option<usize>, words: bool, place: Place) -> impl IntoElement {
+    /// Draw it. The small one in the panel has no words.
+    pub fn draw(&self, t: Theme, focus: Focus, words: bool, place: Place, lights: Rc<RefCell<Lights>>) -> impl IntoElement {
         let map = self.clone();
         canvas(
             |_, _, _| {},
             move |area, (), window, cx| {
                 place.set(area);
-                map.paint(area, &t, only, words, window, cx);
-                if map.is_moving() {
+                let mut lights = lights.borrow_mut();
+                let passed = if cx.reduce_motion() { f32::INFINITY } else { lights.clock.passed() };
+                let is_fading = lights.step(&map.tiles, focus.only, focus.over, passed);
+                lights.clock.go_on(is_fading);
+                map.paint(area, &t, &lights, words, window, cx);
+                if is_fading || map.is_moving() {
                     window.request_animation_frame();
                 }
             },
@@ -472,7 +519,8 @@ impl Map {
         .h(px(20.))
     }
 
-    fn paint(&self, area: Bounds<Pixels>, t: &Theme, only: Option<usize>, words: bool, window: &mut Window, cx: &mut App) {
+    fn paint(&self, area: Bounds<Pixels>, t: &Theme, lights: &Lights, words: bool, window: &mut Window, cx: &mut App) {
+        let mut rings = vec![];
         let gap = px(if area.size.width > px(500.) { 3. } else { 2. });
         // The last tile ends at the edge.
         let whole = size(area.size.width + gap, area.size.height + gap);
@@ -484,9 +532,7 @@ impl Map {
             let before = self.from.get(&i);
             let at = before.map_or(tile.at, |b| b.toward(&tile.at, moved));
             let mut alpha = if self.since.is_some() && before.is_none() { moved } else { 1. };
-            if only.is_some() && only != tile.kind {
-                alpha *= 0.4;
-            }
+            alpha *= lights.kinds.get(&tile.kind).copied().unwrap_or(1.);
             let mut block = Bounds::new(
                 area.origin + point(whole.width * at.x, whole.height * at.y),
                 size((whole.width * at.w - gap).max(px(1.)), (whole.height * at.h - gap).max(px(1.))),
@@ -501,6 +547,10 @@ impl Map {
                 alpha *= 1. - p * p;
             }
             tile.paint(block, t, alpha, words, window, cx);
+            rings.extend(lights.rings.get(&tile.says).map(|ring| (block.dilate(px(1.)), *ring)));
+        }
+        for (block, ring) in rings {
+            window.paint_quad(quad(block, px(7.), transparent_black(), px(2.), t.ink.opacity(ring), BorderStyle::default()));
         }
     }
 }
@@ -660,6 +710,29 @@ mod tests {
             seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
             (seed >> 33) % below.max(1)
         }
+    }
+
+    #[test]
+    fn other_kinds_fade_and_can_turn_around() {
+        let tiles = map(&model(&[Group::Rebuild, Group::Download], &[(0, 50, Fate::Free, true), (1, 50, Fate::Free, true)]), 0).tiles;
+        let mut lights = Lights::default();
+        let frame = 1. / 60.;
+        // Nothing to do, so no more frames are asked for.
+        assert!(!lights.step(&tiles, None, None, 0.));
+        // The first frame of a change changes nothing yet, and the next ones only a little.
+        assert!(lights.step(&tiles, Some(0), Some(0), 0.));
+        assert_eq!((lights.kinds[&Some(0)], lights.kinds[&Some(1)], lights.rings[&tiles[0].says]), (1., 1., 0.));
+        assert!(lights.step(&tiles, Some(0), Some(0), frame));
+        let dim = lights.kinds[&Some(1)];
+        assert!(dim < 1. && dim > 0.8, "{dim}");
+        // Halfway it turns around from where it is.
+        assert!(lights.step(&tiles, Some(1), Some(1), frame));
+        assert!(lights.kinds[&Some(1)] > dim && lights.kinds[&Some(0)] < 1.);
+        while lights.step(&tiles, Some(1), Some(1), frame) {}
+        assert_eq!((lights.kinds[&Some(0)], lights.kinds[&Some(1)]), (DIM, 1.));
+        assert_eq!((lights.rings.len(), lights.rings[&tiles[1].says]), (1, 1.));
+        while lights.step(&tiles, None, None, frame) {}
+        assert!(lights.rings.is_empty() && lights.kinds.values().all(|l| *l == 1.));
     }
 
     #[test]
