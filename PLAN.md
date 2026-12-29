@@ -13,7 +13,7 @@ Byebytes finds developer files that can be made or downloaded again, shows exact
 | Look | Direction A, the block map. Funnel Sans, dark first, light included |
 | Language | Rust throughout, with GPUI for the window |
 | "Look first" items | Held for 7 days, then removed |
-| Cloud rules | Signed data files that need evidence, not regex alone. New rules only report until turned on |
+| Rules | Part of the code, and updated only with a release. They need evidence, not a name alone. New rules only report until turned on |
 | First version includes | Command line tool, project sleep and restore, cleanup hook for coding agents, "What ate my disk?", "Make room" and a space goal |
 | AI chat histories | Size is shown. They are never cleaned |
 | Price and licence | The app is free and fully open source, under the MIT licence |
@@ -83,7 +83,7 @@ These are enforced in the engine, below the window and the command line, and eac
 
 1. **A name is never enough.** Every rule needs at least two independent pieces of evidence, such as a marker file beside it and Git ignoring it.
 2. **Some places are off limits in code.** `.git`, `.ssh`, keychains, cloud-sync folders, home and disk roots, and database volumes cannot be matched by any rule, including ours.
-3. **Rules cannot run commands.** A rule can only name an action already built into the app, such as "prune the Docker build cache". A stolen signing key still could not run code.
+3. **Rules cannot run commands.** A rule can only name an action already built into the app, such as "prune the Docker build cache".
 4. **Keep always wins.** It is checked when the plan is made and again just before each removal.
 5. **Everything is re-checked at the last moment:** same folder, same evidence, not in use, not kept. Anything that changed is skipped and reported.
 6. **Links are never followed,** and removal never crosses onto another disk.
@@ -102,25 +102,27 @@ Held items move to a holding folder on the same disk, which is instant. Worktree
 
 Holding does not free space until it ends, so the app says "frees 12 GB on 5 January" and never counts it as free today. "Remove now" is always available. Items a tool manages itself, such as Ollama models, cannot be held; the app says that before you confirm.
 
-## 5. Rules and cloud updates
+## 5. Rules
+
+Rules live in [`rules/`](rules) and are built into the program. They change only with a release, so what runs on a computer is exactly what was reviewed and tested here. The app never downloads rules.
 
 ```toml
-[rust-target]
-group    = "rebuild"
-folder   = "target"
-settings = "cargo.target-dir"   # also look where Cargo is told to build
-beside   = "Cargo.toml"
-contains = "CACHEDIR.TAG"
-ignored  = true
-in_use   = "cargo-lock"
-restore  = "cargo-build"        # a built-in action, not a command
+[[rule]]
+id = "rust-target"
+name = "Rust target folders"
+group = "rebuild"
+folder = ["target"]
+beside = ["Cargo.toml"]
+contains = ["CACHEDIR.TAG", ".rustc_info.json"]
+git_ignored = true
+restore = "cargo build"            # shown to people, never run
 ```
 
-- **Matching:** globs, plus regex where a glob cannot do the job. Rust's `regex` crate runs in linear time, so a bad pattern cannot hang a scan.
-- **Delivery:** a static file, checked once a day. The request carries nothing about you or your computer.
-- **Trust:** signed with a key kept offline. The app rejects a bad signature, an older version than it already has, or an expired file, and keeps using its last good rules. A full set ships inside the app, so it works offline.
-- **New or widened rules only report** until you turn them on. **Withdrawn rules stop at once** without asking, because that can only make things safer.
-- **Every rule ships with test folders** that must match and look-alikes that must not. A rule without both cannot be merged.
+- **Matching:** exact names, and `*` for any characters. There is no regex, so no pattern can hang a scan.
+- **Checked when built and tested:** a rule without two kinds of evidence, or one that names a protected folder, is refused.
+- **New or widened rules only report** after an update, until you turn them on. An update never starts cleaning something new by itself.
+- **Fixing a bad rule means a new release,** so releases have to be quick to make and easy to install.
+- **Every rule ships with test folders.** Each piece of evidence is taken away in turn, and the match must stop. Known look-alikes must never match.
 
 ## 6. Telling the truth about space
 
@@ -244,7 +246,7 @@ Plan, Keep, last-moment checks, journal, 7-day hold, restore, and `byebytes clea
 **Done when:** all of section 4 is tested, including being killed at every step of a removal, and real worktrees are sorted correctly before any are removed.
 
 ### Phase 3: Agent, watching and history
-Background agent, start at login, daily, weekly and monthly runs, hourly checks, system signals, quick-cleanup notifications, "What ate my disk?", "Make room", space goal, tray, SQLite, signed rule updates.
+Background agent, start at login, daily, weekly and monthly runs, hourly checks, system signals, quick-cleanup notifications, "What ate my disk?", "Make room", space goal, tray, SQLite.
 
 **Done when:** it idles under 25 MB of memory with no measurable CPU use, and a missed run (asleep or switched off) happens once, later, not several times. In a simulated month, notifications stay within their limits and the Clean button never removes anything the notification did not count.
 
@@ -284,7 +286,7 @@ Signing, installers, app updates, landing page, and a beta long enough for at le
 
 No one can promise zero crashes. This is the standard:
 
-- **Losing a wanted file is the one unacceptable bug.** Any such report stops releases and withdraws the rule remotely.
+- **Losing a wanted file is the one unacceptable bug.** Any such report stops all other work until a release without that rule is out.
 - **Every push runs on six targets:** three systems, each on x64 and ARM64.
 - **Random folder trees** with links, odd names, missing permissions and files changing mid-scan are thrown at the engine, with one check: nothing outside the plan is ever touched.
 - **Killed on purpose** at every step of removal, hold and restore.
@@ -297,8 +299,8 @@ No one can promise zero crashes. This is the standard:
 |---|---|
 | GPUI is pre-1.0 and changes between releases | Pin versions and keep all logic outside the window, so only `byebytes-app` is exposed |
 | Linux without a usable graphics driver | The window detects it and shows a still map. The command line and agent work without the window |
-| A tool changes where it keeps files | Cloud rules, plus a weekly automated check against new tool releases |
-| A bad rule reaches everyone | Report-only by default, signed, tested against look-alikes, and withdrawable |
+| A tool changes where it keeps files | A new release, prompted by a weekly automated check against new tool releases |
+| A bad rule reaches everyone | New rules only report, every rule is tested against look-alikes, and a fixed release goes out at once. Until people install it, the 7-day hold and Keep are what protect them |
 | Paths such as `node_modules` exceed Windows' old length limit | Long-path handling from the first commit, with tests |
 
 ## 13. Design changes still to make
