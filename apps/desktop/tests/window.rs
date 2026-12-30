@@ -376,6 +376,14 @@ fn the_schedule_is_saved(cx: &mut TestAppContext) {
     screen.use_control("Off, Only by hand");
     assert_eq!(settings().clean, Every::Off);
     screen.must_say("Only when you ask.");
+
+    // It installs newer versions by itself, until someone says no. It can only install what it looks for.
+    assert!(settings().install && settings().updates);
+    screen.use_control("Install them by itself, once a day");
+    assert!(!settings().install && settings().updates);
+    screen.use_control("When a newer version is out");
+    screen.use_control("Install them by itself, once a day");
+    assert!(settings().install && settings().updates);
 }
 
 #[gpui::test]
@@ -809,6 +817,27 @@ fn a_hold_that_cannot_go_says_why_beside_its_button(cx: &mut TestAppContext) {
     screen.wait("the delete", |s| s.pending.is_none() && s.known.held.is_empty());
     assert_eq!(screen.shell.read_with(screen.cx, |s, _| s.hold_problem.clone()), None);
     assert!(!place.exists() && !screen.says("On hold"));
+}
+
+/// One click gets the newer version. This copy was built here, and no installer put it anywhere, so
+/// it says why it cannot, in the same line, and where to get it.
+#[gpui::test]
+fn a_newer_version_is_one_click_away(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let base = bb_scan::real_path(temp.path()).unwrap();
+    let env = real_computer(&base);
+    fs::create_dir_all(&env.home).unwrap();
+    env.store().unwrap().set_newest(&bb_store::Version::new(99, 0, 0)).unwrap();
+    let mut screen = Screen::open(env.clone(), cx);
+    screen.wait("the first look", |s| s.looking.is_none() && s.loaded);
+    screen.must_say("Byebytes 99.0.0 is out.");
+    screen.use_control("Update now");
+    screen.wait("the answer", |s| matches!(s.updating, Some(byebytes_app::shell::Updating::Failed(_))));
+    screen.must_say("Byebytes 99.0.0 is out, and could not install itself: this copy ");
+    assert!(!screen.says("Update now"));
+    assert_eq!(screen.problem(), None);
+    screen.use_control("Get it here");
+    assert_eq!(screen.cx.opened_url().unwrap(), "https://github.com/debugger22/byebytes/releases/tag/v99.0.0");
 }
 
 #[gpui::test]

@@ -30,7 +30,7 @@ On macOS or Linux:
 curl -fsSL https://byebytes.app/install.sh | sh
 ```
 
-[The script](packaging/install.sh) checks the download, puts the app in its place and adds the `byebytes` command. It asks for no password and starts nothing. Run it again to update.
+[The script](packaging/install.sh) checks the download, puts the app in its place and adds the `byebytes` command. It asks for no password and starts nothing. After that, Byebytes [updates itself](docs/installing.md#updating), and proves where each update is from before it installs it.
 
 For Windows, and for a `.dmg`, `.deb`, `.rpm` or `.AppImage`, see the [releases page](https://github.com/debugger22/byebytes/releases/latest). [Installing](docs/installing.md) has the details, also on how to remove it.
 
@@ -108,7 +108,7 @@ The [rules catalog](docs/rules-catalog.md) says what to watch out for in each pl
 
 ## What it uses the internet for
 
-Once a day it asks GitHub whether a newer version is out, and tells you. It never installs one by itself, and you can [turn that off](docs/installing.md#updating). Waking a project runs that project's own package manager. There is nothing else: no account, and nothing about you or your projects is sent anywhere.
+Once a day it asks GitHub whether a newer version is out, and installs it from there, after proving that it is a release of Byebytes. You can [turn that off](docs/installing.md#updating), or only be told. Waking a project runs that project's own package manager. There is nothing else: no account, and nothing about you or your projects is sent anywhere.
 
 ## What comes next
 

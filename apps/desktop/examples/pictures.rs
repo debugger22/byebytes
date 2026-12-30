@@ -23,7 +23,7 @@ fn main() {
         model::Fate,
         prepare,
         progress::{Before, Looking},
-        shell::{Done, Entry, Page, Phase, Shell, Topic, Waking},
+        shell::{Done, Entry, Page, Phase, Shell, Topic, Updating, Waking},
     };
     use gpui::{AppContext, Context, VisualTestAppContext, Window, px, size};
     use std::{collections::HashMap, path::PathBuf, time::Duration};
@@ -145,6 +145,16 @@ fn main() {
             s.known.newer = bb_store::Version::parse("0.2.0").ok();
             s.known.waiting = s.model.kinds.iter().take(3).flat_map(|k| k.rules.clone()).collect();
         }),
+        ("news-installed", |s, _, cx| {
+            s.go(Page::Clean, cx);
+            s.known.newer = bb_store::Version::parse("0.2.0").ok();
+            s.updating = Some(Updating::Installed);
+        }),
+        ("news-failed", |s, _, cx| {
+            s.go(Page::Clean, cx);
+            s.known.newer = bb_store::Version::parse("0.2.0").ok();
+            s.updating = Some(Updating::Failed("it was installed as a package. Install the new package the same way".into()));
+        }),
         ("keep", |s, _, cx| s.go(Page::Keep, cx)),
         ("worktrees", |s, _, cx| s.go(Page::Worktrees, cx)),
         ("stats", |s, _, cx| {
@@ -176,6 +186,7 @@ fn main() {
                     shell.topic = Topic::Kind(0);
                     (shell.known.asleep, shell.known.newer, shell.known.waiting) = Default::default();
                     (shell.known.held, shell.hold_problem) = Default::default();
+                    shell.updating = None;
                     shell.phase = Phase::Ready;
                     shell.agent = Some(true);
                     shell.disk = (31 * GB, 494 * GB);

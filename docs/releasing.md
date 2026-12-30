@@ -2,7 +2,7 @@
 
 1. Change `version` in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and commit both.
 2. Push the commit to `master`, then tag it and push the tag: `git tag v0.1.0 && git push origin v0.1.0`.
-3. GitHub waits for that commit's tests to pass, builds for macOS, Windows and Linux, signs the macOS build, and has Apple check it.
+3. GitHub waits for that commit's tests to pass, builds for macOS, Windows and Linux, signs the macOS build, and has Apple check it. It signs the list of files, installs the release on each system, and lets it update itself.
 4. Open the draft on the [releases page](https://github.com/debugger22/byebytes/releases), read it, and publish it. Nothing is public before that.
 
 ## The install command
@@ -12,6 +12,20 @@
 ```sh
 BYEBYTES_UNSIGNED=1 packaging/try-install.sh files/install.sh files 0.1.0
 ```
+
+## Updates
+
+Once a release is public, the copies of Byebytes that people have install it by themselves within a day. So a release that should not reach everyone has to stay a draft. A copy never installs an older version, so a bad release is fixed with a newer one, and not by removing it.
+
+A copy installs only a release whose `SHA256SUMS` is signed by a key in [apps/cli/update.pub](../apps/cli/update.pub). The workflow signs it with the secret half, which is the secret `UPDATE_KEY` of the `release` environment. One command makes the key and stores both halves. Run it yourself, once:
+
+```sh
+packaging/add-update-key.sh ~/byebytes-update-key.txt
+```
+
+Then commit `apps/cli/update.pub`, move the file into your password manager, and delete it. If the key is lost, people have to install the next version by hand. To replace a key, first add the public half of the new one as a second line and release with the old secret, so that every copy learns the new key. Only then change the secret, and later remove the old line.
+
+To try a release before it is public, download its files into a folder and run `byebytes update --from <folder>` with a copy that is installed. The signature is checked all the same.
 
 ## Package managers
 
@@ -38,6 +52,7 @@ The workflow reads these secrets from the `release` environment, which only vers
 | `APPLE_API_KEY_P8` | An App Store Connect API key file with the Developer role |
 | `APPLE_API_KEY_ID` | The ID of that key |
 | `APPLE_API_ISSUER` | The issuer ID shown above the list of keys |
+| `UPDATE_KEY` | The secret half of the key that signs the list of files. See [Updates](#updates) |
 
 Two commands set all five. Run them yourself, on the Mac that has the certificate. Neither shows or saves a secret.
 

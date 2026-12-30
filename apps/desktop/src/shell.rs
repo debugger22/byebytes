@@ -268,6 +268,8 @@ pub struct Shell {
     pub pending: Option<Pending>,
     /// Why something on hold could not be put back or deleted. It is said in its own line.
     pub hold_problem: Option<(i64, String)>,
+    /// How far the newer version is, after someone asked for it.
+    pub updating: Option<Updating>,
     job: Option<Job>,
     pub fates: HashMap<PathBuf, Fate>,
     pub problem: Option<String>,
@@ -303,6 +305,15 @@ pub struct Shell {
     beating: bool,
     focus: FocusHandle,
     _watch: Vec<Subscription>,
+}
+
+/// A newer version on its way here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Updating {
+    Running,
+    /// The new programs are in place. This window is still the old one.
+    Installed,
+    Failed(String),
 }
 
 /// Work that takes a moment and has no progress of its own to show.
@@ -399,6 +410,7 @@ impl Shell {
             builds: 0,
             said: None,
             hold_problem: None,
+            updating: None,
             pending: None,
             job: None,
             fates: HashMap::new(),
@@ -1062,6 +1074,30 @@ impl Shell {
                     this.look(cx);
                 }
                 this.wishes_changed(true, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Download the newer version, and put it in the place of this one.
+    pub fn install_update(&mut self, cx: &mut Context<Self>) {
+        if self.updating == Some(Updating::Running) {
+            return;
+        }
+        self.updating = Some(Updating::Running);
+        cx.notify();
+        let program = self.env.program.clone();
+        let work = cx.background_executor().spawn(async move { ask(&program, &["work", "install", "--reopen"]) });
+        cx.spawn(async move |this, cx| {
+            let done = work.await;
+            let _ = this.update(cx, |this, cx| {
+                this.updating = Some(match done {
+                    Ok(said) if said.contains("\"installed\"") => Updating::Installed,
+                    // The installer on Windows closes this window in a moment, and opens the new one.
+                    Ok(_) => Updating::Running,
+                    Err(why) => Updating::Failed(why.trim_end_matches('.').to_owned()),
+                });
+                cx.notify();
             });
         })
         .detach();

@@ -27,15 +27,24 @@ The `.zip` and `.tar.gz` files hold the same programs without an installer.
 
 ## Updating
 
-Byebytes tells you when a newer version is out, in the window and in the menu of its icon. It never downloads or installs one by itself. To update, install the new version over the old one, or run the install command again. The background agent notices, and starts again as the new version within a few minutes.
+Once a day, the background agent looks whether a newer version is out, and installs it. It waits while the window is open or a cleanup runs. The window and the menu of the icon say when a newer version is out, and install it with one click. So does `byebytes update --install`.
+
+| | |
+|---|---|
+| **Updates itself** | The app in Applications on a Mac, what the install command put on Linux, and what the Windows installer installed |
+| **Tells you only** | A `.deb` or `.rpm` package, an AppImage, a copy in a folder that needs an administrator, and any other copy. Install the new version the way you installed the old one |
+
+Before anything is installed, Byebytes proves where it is from. Every release has a list of its files, signed with a key that only the release workflow holds. A copy of Byebytes takes only a list that fits the key it was built with, only a file that the list names, and never an older version than itself. Then it runs the same [install script](../packaging/install.sh) as the install command, or on Windows the installer. On a Mac, that script also checks that Apple has checked the app.
+
+To only be told, without installing: untick "Install them by itself" on the Schedule page, or run `byebytes update --auto no`. You can always update by hand: install the new version over the old one, or run the install command again. Either way the background agent notices, and starts again as the new version within a few minutes.
 
 New rules come only with a new version. A rule that is new, or finds more than before, waits until you allow it: on the Keep page, or with `byebytes rules --allow <rule>`. Until then, no schedule, notification or `--yes` touches what it finds.
 
-`byebytes update` looks now, and `byebytes update --daily no` stops the daily look.
+`byebytes update` looks now, and `byebytes update --daily no` stops the daily look, and with it the installing.
 
 ## What it uses the internet for
 
-- **Once a day, it asks GitHub which versions are out.** GitHub sees your internet address, as with any page you open. Nothing about your computer or your projects is sent.
+- **Once a day, it asks GitHub which versions are out, and downloads a newer one from there.** GitHub sees your internet address, as with any page you open. Nothing about your computer or your projects is sent.
 - **Waking a project** runs that project's own package manager, which downloads what the project needs. You see the commands first.
 
 There is nothing else: no account, no statistics sent home, no crash reports.

@@ -256,6 +256,12 @@ impl Shell {
             )
             .child(self.option("updates", "When a newer version is out", s.updates, cx, |s| s.updates = !s.updates))
             .child(say("limit", "At most one message a day, unless the disk is almost full.").text_size(px(SMALL)).text_color(t.ink2))
+            .child(div().pt(px(10.)).child(small_heading("Newer versions")))
+            .child(self.option("install", "Install them by itself, once a day", s.install && s.updates, cx, |s| {
+                // It can only install what it looks for.
+                (s.install, s.updates) = if s.install && s.updates { (false, s.updates) } else { (true, true) };
+            }))
+            .child(say("install-how", "Rules that a newer version brings still wait until you allow them.").text_size(px(SMALL)).text_color(t.ink2))
             .when(self.agent == Some(true), |d| {
                 let label = if self.pending == Some(Pending::Agent { on: false }) { "Stopping" } else { "Stop running in the background" };
                 d.child(

@@ -26,6 +26,8 @@ pub enum Job {
     MakeRoom,
     EndHolds,
     Update,
+    /// Install the newer version, after a click in the menu.
+    Install,
     Offer(i64),
 }
 
@@ -48,6 +50,7 @@ impl Job {
             Self::MakeRoom => "make-room",
             Self::EndHolds => "end-holds",
             Self::Update => "update",
+            Self::Install => "install",
             Self::Offer(_) => "offer",
         }
     }
@@ -195,7 +198,7 @@ impl Worker {
         let free = bb_platform::free_space(&self.home).map_or(0, |(free, _)| free);
         let sure: u64 = self.sure.1.iter().map(|f| f.frees).sum();
         let offer = match self.running {
-            Some(Job::Scan | Job::Update) | None => (sure > 0).then(|| format!("Clean {} of old build files", bytes(sure))),
+            Some(Job::Scan | Job::Update | Job::Install) | None => (sure > 0).then(|| format!("Clean {} of old build files", bytes(sure))),
             Some(_) => None,
         };
         let settings = self.store.settings()?;
@@ -203,6 +206,7 @@ impl Worker {
         let next = bb_store::next_cleanup(&settings, self.store.mark("skip")?, now(), &zone);
         let next = match (self.running, next) {
             (Some(Job::Scan), _) => "Looking for things to clean".into(),
+            (Some(Job::Install), _) => "Installing the new version".into(),
             (Some(job), _) if job != Job::Update => "Cleaning".into(),
             (_, Some(t)) if settings.clean != Every::Off => {
                 let when = Timestamp::from_second(t as i64).map(|t| t.to_zoned_datetime(zone).strftime("%A, %H:%M").to_string());
@@ -210,14 +214,16 @@ impl Worker {
             }
             _ => "Cleans only when you ask".into(),
         };
-        let newer = self.store.newer_than(OWN)?.map(|v| format!("Get Byebytes {v}"));
+        let newer = self.store.newer_than(OWN)?.map(|v| format!("Update to Byebytes {v}"));
         Ok(View { free: format!("{} free", bytes(free)), offer, next, newer })
     }
 
     fn handle(&mut self, event: Event) -> bb_store::Result<()> {
         match event {
             Event::Disk => {}
-            Event::Update => self.store.newer_than(OWN)?.iter().for_each(|v| open_page(&bb_store::page(v))),
+            // It installs itself where it can. Where it cannot, the page says how to get it.
+            Event::Update if self.running.is_none() => self.start(Job::Install)?,
+            Event::Update => self.show_newer()?,
             Event::Scan if self.running.is_none() => self.start(Job::Scan)?,
             Event::Scan => {}
             // Someone asked for this, so it happens: now, or as soon as the scan or the cleanup that
@@ -245,6 +251,12 @@ impl Worker {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Open the page of the newer version in the browser.
+    fn show_newer(&self) -> bb_store::Result<()> {
+        self.store.newer_than(OWN)?.iter().for_each(|v| open_page(&bb_store::page(v)));
         Ok(())
     }
 
@@ -288,6 +300,9 @@ impl Worker {
                 self.log(&format!("{} failed: {}", job.name(), problem.replace(&*self.home.to_string_lossy(), "~")));
                 if matches!(job, Job::Offer(_)) {
                     self.say("Nothing was cleaned", "Byebytes could not finish. Nothing you need was removed.");
+                }
+                if job == Job::Install {
+                    self.show_newer()?;
                 }
                 return Ok(());
             }

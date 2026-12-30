@@ -174,8 +174,12 @@ pub enum Work {
     },
     /// See whether a newer version is out, and install it if the settings say so
     Update,
-    /// Install the newer version now, for the window
-    Install,
+    /// Install the newer version now, after a click
+    Install {
+        /// Open the window again, where the installer has to close it
+        #[arg(long)]
+        reopen: bool,
+    },
     /// Say what it takes to wake a project
     Needs { project: PathBuf },
     /// Wake a project. Reads the commands that a person allowed from standard input
@@ -196,7 +200,7 @@ fn open_soon(home: &Path, var: Var<'_>) -> Result<Engine, String> {
 /// Prints one line of JSON for the agent.
 pub fn work(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, work: &Work) -> Result<String, String> {
     // Nobody waits for this, except after a click.
-    if !matches!(work, Work::Offer { .. } | Work::Look | Work::Chosen { .. } | Work::Needs { .. } | Work::Wake { .. } | Work::Install) {
+    if !matches!(work, Work::Offer { .. } | Work::Look | Work::Chosen { .. } | Work::Needs { .. } | Work::Wake { .. } | Work::Install { .. }) {
         bb_platform::go_background();
     }
     let text = |e: bb_engine::bb_store::Error| e.to_string();
@@ -229,9 +233,9 @@ pub fn work(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, work: &Work) -> Re
             drop(store);
             return crate::updates::look_and_install(home, var);
         }
-        Work::Install => {
+        Work::Install { reopen } => {
             drop(store);
-            return crate::updates::install_for_window(home, var);
+            return crate::updates::install_after_click(home, var, *reopen);
         }
         Work::Needs { project } => {
             drop(store);

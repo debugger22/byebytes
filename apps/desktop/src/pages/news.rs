@@ -3,7 +3,7 @@
 
 use crate::{
     parts::{link, say},
-    shell::{Page, Shell, on},
+    shell::{Page, Shell, Updating, on},
 };
 use gpui::{Context, IntoElement, div, prelude::*, px};
 
@@ -31,12 +31,23 @@ impl Shell {
         }
         let row = || div().flex().flex_wrap().items_center().gap_x(px(10.));
         let newer = self.known.newer.clone().map(|version| {
-            row().child(say("newer", format!("Byebytes {version} is out."))).child(link(
-                "newer-page",
-                "See what is new",
-                t,
-                on(cx, move |_, _, cx| cx.open_url(&bb_store::page(&version))),
-            ))
+            let page = bb_store::page(&version);
+            let see = |words: &'static str| link("newer-page", words, t, on(cx, move |_, _, cx| cx.open_url(&page)));
+            match &self.updating {
+                None => row()
+                    .child(say("newer", format!("Byebytes {version} is out.")))
+                    .child(link("newer-get", "Update now", t, on(cx, |this, _, cx| this.install_update(cx))))
+                    .child(see("See what is new")),
+                Some(Updating::Running) => row().child(say("newer", format!("Getting Byebytes {version}. This takes a moment."))),
+                // The programs changed, and this window is still the old one.
+                Some(Updating::Installed) => row()
+                    .child(say("newer", format!("Byebytes {version} is installed.")))
+                    .child(link("newer-open", "Open the new version", t, on(cx, |_, _, cx| crate::start::restart(cx))))
+                    .child(see("See what is new")),
+                Some(Updating::Failed(why)) => {
+                    row().child(say("newer", format!("Byebytes {version} is out, and could not install itself: {why}."))).child(see("Get it here"))
+                }
+            }
         });
         let waiting = (!waits.is_empty()).then(|| {
             let text = format!("New since the last version: {}. Nothing there is cleaned by itself until you allow it.", names(&waits));

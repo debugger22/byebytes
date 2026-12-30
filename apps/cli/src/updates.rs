@@ -178,15 +178,15 @@ pub fn look_and_install(home: &Path, var: Var<'_>) -> Result<String, String> {
     Ok(format!("{answer}\n"))
 }
 
-/// For the window, after a click. One line of JSON.
-pub fn install_for_window(home: &Path, var: Var<'_>) -> Result<String, String> {
+/// For the window and the menu of the icon, after a click. One line of JSON.
+pub fn install_after_click(home: &Path, var: Var<'_>, reopen: bool) -> Result<String, String> {
     let (_, store) = open_store(home, var)?;
     let newer = match store.newer_than(OWN).map_err(|e| e.to_string())? {
         Some(newer) => newer,
         None => look(&store)?.ok_or_else(|| format!("{OWN} is the newest version"))?,
     };
     drop(store);
-    Ok(match install(home, var, Some(newer), None, true)? {
+    Ok(match install(home, var, Some(newer), None, reopen)? {
         Done::Installed(version) => format!("{{\"installed\":\"{version}\"}}\n"),
         Done::Started(version) => format!("{{\"started\":\"{version}\"}}\n"),
     })

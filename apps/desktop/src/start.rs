@@ -87,6 +87,8 @@ pub fn open_panel(env: Env, screen: u64, mut icon: Bounds<Pixels>, cx: &mut App)
 /// Run until the last window closes.
 pub fn run(args: &[String]) -> Result<(), String> {
     let (env, start) = (Env::here()?, Start::parse(args));
+    // Asked now, because Linux forgets the name once the file is replaced.
+    let own = std::env::current_exe().ok();
     let lock = match start {
         Start::Window(page) => match only_one(&env)? {
             Some(lock) => Some(lock),
@@ -113,6 +115,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         };
         // Until the app quits.
         cx.set_global(OnlyOne(lock));
+        cx.set_global(Own(own));
         cx.spawn(async move |cx| match opened.await {
             Ok(window) => {
                 let _ = window.update(cx, |shell, window, cx| {
@@ -131,6 +134,25 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .detach();
     });
     Ok(())
+}
+
+/// Where this program is. After an update the new one is there.
+struct Own(Option<std::path::PathBuf>);
+
+impl Global for Own {}
+
+/// Close this window and open the one of the version that was installed a moment ago.
+pub fn restart(cx: &mut App) {
+    let Some(program) = cx.try_global::<Own>().and_then(|own| own.0.clone()) else { return };
+    // Let go of the file first, or the new window thinks that this one is still open.
+    cx.set_global(OnlyOne(None));
+    let mut command = std::process::Command::new(program);
+    // It stays when this one ends.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    if command.spawn().is_ok() {
+        cx.quit();
+    }
 }
 
 /// The file that says there is a window.
