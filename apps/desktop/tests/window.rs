@@ -494,7 +494,7 @@ fn a_click_leaves_out_the_tile_below_the_pointer(cx: &mut TestAppContext) {
     // Away from the map, nothing is chosen any more.
     screen.cx.simulate_mouse_move(point(px(5.), px(5.)), None, Modifiers::default());
     screen.settle();
-    screen.must_say("Filled ones go when you clean, outlined ones stay.");
+    screen.must_say("Filled ones go, outlined ones stay.");
     // After a cleanup, a filled tile is easily taken for something that is gone.
     screen.shell.update(screen.cx, |s, cx| {
         s.phase = Phase::Done(Default::default());

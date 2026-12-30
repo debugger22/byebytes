@@ -294,7 +294,7 @@ impl Shell {
         match self.phase {
             Phase::Cleaning(_) => None,
             _ if self.model.rows.is_empty() => None,
-            Phase::Ready if any => Some("Each tile is a folder. Filled ones go when you clean, outlined ones stay. Click one to change it."),
+            Phase::Ready if any => Some("Each tile is a folder. Filled ones go, outlined ones stay. Click one to change it."),
             Phase::Ready => Some("Each tile is a folder, and all of them stay. Click one to take it along."),
             Phase::Done(_) if any => Some("The rest is still on your disk. Filled tiles are ticked for the next cleanup."),
             Phase::Done(_) => Some("The rest is still on your disk, and nothing is ticked."),

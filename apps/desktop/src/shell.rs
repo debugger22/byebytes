@@ -1007,7 +1007,7 @@ impl Shell {
             let says = match after.abs_diff(before) {
                 change if change < NOTHING_NEW => "Looked again, and nothing changed".into(),
                 change if after > before => format!("Looked again, and found {} more", crate::words::size(change)),
-                change => format!("Looked again: {} less than before", crate::words::size(change)),
+                change => format!("Looked again: {} less", crate::words::size(change)),
             };
             self.say(says, cx);
         }
@@ -1396,6 +1396,7 @@ impl Shell {
         let status: SharedString = match (&self.looking, &self.said) {
             (Some(looking), _) if is_small => looking.percent().map_or("Looking".into(), |p| format!("Looking, {p}%")).into(),
             (Some(looking), _) => looking.says().into(),
+            (None, Some(said)) if is_small => short(said).into(),
             (None, Some(said)) => said.clone(),
             (None, None) => disk.into(),
         };
@@ -1411,7 +1412,7 @@ impl Shell {
             .flex_none()
             .items_center()
             .h(px(54.))
-            .gap(px(22.))
+            .gap(px(if is_small { 14. } else { 22. }))
             .px(px(20.))
             // Room for the three window buttons.
             .when(own_bar, |d| d.pl(px(92.)).window_control_area(WindowControlArea::Drag))
@@ -1428,7 +1429,7 @@ impl Shell {
                     control(("page", i), Role::Tab, *name, t)
                         .aria_selected(now)
                         .occlude()
-                        .px(px(12.))
+                        .px(px(if is_small { 9. } else { 12. }))
                         .py(px(7.))
                         .rounded(px(8.))
                         .cursor_pointer()
@@ -1458,22 +1459,25 @@ impl Shell {
                 let click = on(cx, |this, _, cx| if this.looking.is_some() { this.stop_look(cx) } else { this.look(cx) });
                 crate::parts::button("look", label, crate::parts::Look::Small, is_on, t, click).occlude().h(px(26.)).px(px(10.))
             })
-            .child(
-                control("go-to", Role::Button, "Go to", t)
-                    .occlude()
-                    .flex_none()
-                    .px(px(8.))
-                    .py(px(2.))
-                    .rounded(px(7.))
-                    .border_1()
-                    .border_color(t.free)
-                    .text_size(px(theme::SMALL))
-                    .text_color(t.ink2)
-                    .cursor_pointer()
-                    .child(fade::hover(hover, 6.))
-                    .on_click(on(cx, |this, window, cx| this.open_palette(window, cx)))
-                    .child(SharedString::from(crate::pages::shortcut("K"))),
-            )
+            // The keys still open it in a small window.
+            .when(!is_small, |d| {
+                d.child(
+                    control("go-to", Role::Button, "Go to", t)
+                        .occlude()
+                        .flex_none()
+                        .px(px(8.))
+                        .py(px(2.))
+                        .rounded(px(7.))
+                        .border_1()
+                        .border_color(t.free)
+                        .text_size(px(theme::SMALL))
+                        .text_color(t.ink2)
+                        .cursor_pointer()
+                        .child(fade::hover(hover, 6.))
+                        .on_click(on(cx, |this, window, cx| this.open_palette(window, cx)))
+                        .child(SharedString::from(crate::pages::shortcut("K"))),
+                )
+            })
             .child(self.shade_picker(cx))
     }
 
@@ -1505,6 +1509,14 @@ impl Shell {
     fn backdrop(&self) -> impl IntoElement {
         div().absolute().inset_0().bg(theme::gradient(180.0, self.theme.ground, self.theme.bg))
     }
+}
+
+/// The same message for a small window, where the button beside it already says what was done.
+fn short(said: &str) -> String {
+    let rest = said.strip_prefix("Looked again, and ").or_else(|| said.strip_prefix("Looked again: ")).unwrap_or(said);
+    let rest = rest.strip_prefix("found ").unwrap_or(rest);
+    let mut letters = rest.chars();
+    letters.next().map_or(String::new(), |first| first.to_uppercase().chain(letters).collect())
 }
 
 /// Every page starts at its top.
@@ -1691,5 +1703,17 @@ impl Shell {
                     cx.notify();
                 }),
             ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_small_window_says_it_shorter() {
+        assert_eq!(super::short("Looked again, and nothing changed"), "Nothing changed");
+        assert_eq!(super::short("Looked again, and found 2.1 GB more"), "2.1 GB more");
+        assert_eq!(super::short("Looked again: 340 MB less"), "340 MB less");
+        assert_eq!(super::short("Stopped looking"), "Stopped looking");
+        assert_eq!(super::short(""), "");
     }
 }
