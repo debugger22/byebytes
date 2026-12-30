@@ -19,6 +19,8 @@ bb-scan = { path = "crates/bb-scan" }
 bb-store = { path = "crates/bb-store" }
 clap = { version = "4", features = ["derive"] }
 libc = "0.2"
+minisign = { version = "0.11", default-features = false }
+minisign-verify = "0.3"
 moka = { version = "0.12", features = ["sync"] }
 rayon = "1"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
@@ -37,6 +39,7 @@ rusqlite = { version = "0.44", default-features = false, features = ["bundled"] 
 semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
 tempfile = "3"
 tao = "0.38"
 tauri-winrt-notification = "0.9"

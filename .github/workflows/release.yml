@@ -276,6 +276,8 @@ jobs:
     needs: [version, build, build-macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # The key that signs the list lives here. Only version tags can reach it.
+    environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
     defaults:
@@ -289,12 +291,37 @@ jobs:
         with:
           path: files
           merge-multiple: true
-      - name: Write down their checksums
-        working-directory: files
+      - name: Write the version into the install script
         run: |
-          sha256sum byebytes-* | tee ../SHA256SUMS
-          # Five archives, two each of .deb, .rpm, .AppImage and .msi, and a .dmg.
-          [ "$(wc -l < ../SHA256SUMS)" = 14 ]
+          sed "s/@VERSION@/$VERSION/" packaging/install.sh > install.sh
+          grep -qxF "version='$VERSION'" install.sh
+      - name: Write down their checksums
+        run: |
+          (cd files && sha256sum byebytes-*) | tee SHA256SUMS
+          sha256sum install.sh | tee -a SHA256SUMS
+          # Five archives, two each of .deb, .rpm, .AppImage and .msi, a .dmg, and the install script.
+          [ "$(wc -l < SHA256SUMS)" = 15 ]
+      # A copy of Byebytes that updates itself takes only files from a list signed with this key.
+      - name: Sign the list
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+        run: |
+          if ! grep -qv -e '^#' -e '^[[:space:]]*$' apps/cli/update.pub; then
+            echo "::notice::The programs know no key yet, so none of them updates itself, and the list is not signed. See docs/releasing.md."
+            exit 0
+          fi
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            echo "Only the list of a version tag is signed."
+            exit 0
+          fi
+          if [ -z "$UPDATE_KEY" ]; then
+            echo "::error::The list of a release must be signed. See docs/releasing.md for the secret this needs."
+            exit 1
+          fi
+          tool() { cargo run --quiet --locked --package byebytes --example update-key -- "$@"; }
+          tool sign SHA256SUMS
+          # With the keys in the code, the way the programs check it.
+          tool check apps/cli/update.pub SHA256SUMS
       - name: Write what the package managers need
         run: |
           packaging/managers.sh "$VERSION" SHA256SUMS managers
@@ -306,15 +333,12 @@ jobs:
           cat managers/aur/.SRCINFO
           ruby -ryaml -e 'ARGV.each { |f| YAML.load_file(f).fetch("PackageIdentifier") }' managers/winget/*.yaml
           /home/linuxbrew/.linuxbrew/bin/brew style managers/homebrew/Casks/byebytes.rb
-      - name: Write the version into the install script
-        run: |
-          sed "s/@VERSION@/$VERSION/" packaging/install.sh > install.sh
-          grep -qxF "version='$VERSION'" install.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: list
           path: |
             SHA256SUMS
+            SHA256SUMS.minisig
             install.sh
             managers
           include-hidden-files: true
@@ -344,10 +368,34 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Linux ]; then sudo apt-get install -qy desktop-file-utils; fi
           packaging/try-install.sh files/install.sh files "$VERSION"
+      - name: Let an installed copy update itself
+        if: hashFiles('files/SHA256SUMS.minisig') != ''
+        run: packaging/try-update.sh files "${{ needs.version.outputs.version }}"
+
+  try-update-windows:
+    name: Try an update on ${{ matrix.os }}
+    needs: [version, list]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        os: [windows-2025, windows-11-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: files
+          merge-multiple: true
+      - name: Let an installed copy update itself
+        if: hashFiles('files/SHA256SUMS.minisig') != ''
+        shell: pwsh
+        run: packaging/windows/try-update.ps1 files "${{ needs.version.outputs.version }}"
 
   draft:
     name: Draft the release
-    needs: [version, tests, list, try-install]
+    needs: [version, tests, list, try-install, try-update-windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -374,4 +422,5 @@ jobs:
         run: |
           # Not marked as a pre-release, because GitHub's address for the newest release skips those, and
           # byebytes.app/install.sh leads there. The name says that it is an early version.
-          gh release create "v$VERSION" files/byebytes-* files/SHA256SUMS files/install.sh --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes --title "Byebytes $VERSION"
+          # The signature is there once the programs know a key.
+          gh release create "v$VERSION" files/byebytes-* files/SHA256SUMS* files/install.sh --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes --title "Byebytes $VERSION"

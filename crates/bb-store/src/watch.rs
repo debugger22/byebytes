@@ -56,6 +56,8 @@ pub struct Settings {
     pub ask: Vec<String>,
     /// Look once a day whether a newer version is out.
     pub updates: bool,
+    /// Install a newer version without asking, when the daily look finds one.
+    pub install: bool,
     pub shade: Shade,
 }
 
@@ -73,6 +75,7 @@ impl Default for Settings {
             folders: vec![],
             ask: vec![],
             updates: true,
+            install: true,
             shade: Shade::Dark,
         }
     }

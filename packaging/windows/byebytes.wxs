@@ -69,8 +69,9 @@
       <Custom Action="NameStop" After="AgentOff">1</Custom>
       <Custom Action="Stop" After="NameStop">1</Custom>
       <Custom Action="StartAgent" After="InstallFinalize">AGENTWASON AND NOT REMOVE</Custom>
-      <!-- Someone who opened the installer sees that it worked. One that runs silently opens nothing. -->
-      <Custom Action="OpenWindow" After="StartAgent">NOT Installed AND NOT WIX_UPGRADE_DETECTED AND UILevel &gt;= 3</Custom>
+      <!-- Someone who opened the installer sees that it worked. One that runs silently opens nothing,
+           unless Byebytes started it from its own window, which the installer had to close. -->
+      <Custom Action="OpenWindow" After="StartAgent">(NOT Installed AND NOT WIX_UPGRADE_DETECTED AND UILevel &gt;= 3) OR (REOPEN AND NOT REMOVE)</Custom>
     </InstallExecuteSequence>
   </Product>
 </Wix>

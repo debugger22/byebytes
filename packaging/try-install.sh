@@ -55,6 +55,11 @@ for part in 4 2 1; do
 done
 
 in_home "a home with spaces" || fail "a home folder with spaces"
+
+# An update that Byebytes runs itself adds no command where there was none.
+in_home "no command" BYEBYTES_LINK=no || fail "an install without the command"
+[ ! -e "$temp/no command/.local/bin" ] || fail "it added a command that nobody asked for"
+if grep -q "add this to your shell settings" "$temp/said"; then fail "it talks about a command that it did not add"; fi
 [ -z "$(find "$temp" "$BYEBYTES_APPS" -maxdepth 4 \( -name '.*yebytes*' \) -print -quit 2> /dev/null)" ] || fail "something was left behind"
 if [ "$(uname -s)" = Linux ]; then
   desktop-file-validate "$HOME/.local/share/applications/dev.byebytes.app.desktop" || fail "the menu entry"

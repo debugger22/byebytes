@@ -172,8 +172,10 @@ pub enum Work {
         #[arg(long)]
         sleep: Option<PathBuf>,
     },
-    /// See whether a newer version is out
+    /// See whether a newer version is out, and install it if the settings say so
     Update,
+    /// Install the newer version now, for the window
+    Install,
     /// Say what it takes to wake a project
     Needs { project: PathBuf },
     /// Wake a project. Reads the commands that a person allowed from standard input
@@ -194,7 +196,7 @@ fn open_soon(home: &Path, var: Var<'_>) -> Result<Engine, String> {
 /// Prints one line of JSON for the agent.
 pub fn work(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, work: &Work) -> Result<String, String> {
     // Nobody waits for this, except after a click.
-    if !matches!(work, Work::Offer { .. } | Work::Look | Work::Chosen { .. } | Work::Needs { .. } | Work::Wake { .. }) {
+    if !matches!(work, Work::Offer { .. } | Work::Look | Work::Chosen { .. } | Work::Needs { .. } | Work::Wake { .. } | Work::Install) {
         bb_platform::go_background();
     }
     let text = |e: bb_engine::bb_store::Error| e.to_string();
@@ -224,8 +226,12 @@ pub fn work(scanner: &Scanner<'_>, home: &Path, var: Var<'_>, work: &Work) -> Re
             return chosen(scanner, home, var, sleep.as_deref());
         }
         Work::Update => {
-            let newer = crate::updates::look(&store)?;
-            return Ok(format!("{{\"newer\":{}}}\n", newer.map_or_else(|| "null".into(), |v| format!("\"{v}\""))));
+            drop(store);
+            return crate::updates::look_and_install(home, var);
+        }
+        Work::Install => {
+            drop(store);
+            return crate::updates::install_for_window(home, var);
         }
         Work::Needs { project } => {
             drop(store);

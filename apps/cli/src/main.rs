@@ -1,6 +1,7 @@
 //! `byebytes`: shows what could be cleaned, and cleans what you choose.
 
 mod clean;
+mod install;
 mod startup;
 mod updates;
 mod watch;
@@ -62,11 +63,21 @@ enum Command {
         #[arg(value_enum, default_value_t = watch::Switch::Status)]
         what: watch::Switch,
     },
-    /// See whether a newer version is out. It only tells you, and never installs anything
+    /// See whether a newer version is out, and install it
     Update {
+        /// Install the newer version now
+        #[arg(long)]
+        install: bool,
         /// Whether the background agent looks once a day
         #[arg(long, value_name = "YES|NO", value_parser = watch::yes_or_no)]
         daily: Option<bool>,
+        /// Whether the agent also installs what it finds, or only tells you
+        #[arg(long, value_name = "YES|NO", value_parser = watch::yes_or_no)]
+        auto: Option<bool>,
+        /// Install from a folder with the files of a release, to try one before it is public. Its
+        /// signature is checked all the same
+        #[arg(long, value_name = "FOLDER", conflicts_with_all = ["daily", "auto"])]
+        from: Option<PathBuf>,
     },
     /// What the background agent starts
     #[command(hide = true, subcommand)]
@@ -179,7 +190,7 @@ fn run(command: Command) -> Result<String, String> {
         Command::Grew { days } => watch::grew(&home, &var, days),
         Command::Schedule(change) => watch::schedule(&home, &var, &change),
         Command::Agent { what } => watch::agent(&home, what),
-        Command::Update { daily } => updates::update(&home, &var, daily),
+        Command::Update { install, daily, auto, from } => updates::update(&home, &var, &updates::Asked { daily, auto, install, from }),
         Command::Work(work) => watch::work(&scanner, &home, &var, &work),
         Command::Held => clean::held(&home, &var),
         Command::Restore { number } => clean::restore(&home, &var, number),

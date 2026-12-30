@@ -10,6 +10,9 @@
 #   BYEBYTES_FROM       where the files are, instead of the release on GitHub
 #   BYEBYTES_UNSIGNED   set to 1 to accept a build that Apple has not checked
 #   BYEBYTES_APPS       the folder for Byebytes.app, instead of /Applications
+#
+# Byebytes runs this script itself to update, and then sets:
+#   BYEBYTES_LINK       set to no to add no command for the terminal, where there was none before
 set -eu
 
 # Each release has a copy of this file with its own version in it.
@@ -62,6 +65,7 @@ swap() {
 
 # link <program> <name>: a command for the terminal. Something else with that name is left alone.
 link() {
+  if [ "${BYEBYTES_LINK:-}" = no ]; then return; fi
   bin=$HOME/.local/bin
   mkdir -p "$bin"
   if [ -e "$bin/$2" ] && [ ! -L "$bin/$2" ]; then
@@ -137,8 +141,8 @@ main() {
     Linux) on_linux ;;
     *) stop "on Windows, use the installer from $site/releases" ;;
   esac
-  case :$PATH: in
-    *":$HOME/.local/bin:"*) say "Open it with: $open" ;;
+  case :$PATH:${BYEBYTES_LINK:-} in
+    *":$HOME/.local/bin:"* | *:no) say "Open it with: $open" ;;
     *)
       if [ "$open" = byebytes-app ]; then open=$HOME/.local/bin/byebytes-app; fi
       say "Open it with: $open"

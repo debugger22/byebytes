@@ -1,0 +1,2 @@
+# The public halves of the keys that sign a release's list of files, one in each line.
+# A build with no key here installs nothing by itself. See docs/releasing.md.

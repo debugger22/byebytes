@@ -33,6 +33,7 @@ cask "byebytes" do
   desc "Reclaims the disk space that build files and caches take"
   homepage "$site"
 
+  auto_updates true
   depends_on macos: :monterey
 
   app "Byebytes.app"
