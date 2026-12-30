@@ -340,6 +340,8 @@ fn start_installer(file: &Path, reopen: bool) -> Result<(), String> {
     let root = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from("C:\\Windows"), PathBuf::from);
     let mut command = Command::new(root.join("System32").join("msiexec.exe"));
     command.arg("/i").arg(file).args(["/qn", "/norestart"]);
+    // What the installer did stays beside its file, for when someone has to find out what went wrong.
+    command.arg("/l*v").arg(file.with_file_name("installer.log"));
     if reopen {
         command.arg("REOPEN=1");
     }

@@ -20,7 +20,12 @@ function Setup($what) {
     $run = Start-Process msiexec -ArgumentList "$what `"$msi`" /qn /norestart /l*v msi.log" -Wait -PassThru
     if ($run.ExitCode -ne 0) { Get-Content msi.log -Tail 80; throw "msiexec $what ended with $($run.ExitCode)" }
 }
-function Check($text, $yes) { if ($yes) { "  yes  $text" } else { throw "Not so: $text" } }
+function Check($text, $yes) {
+    if ($yes) { return "  yes  $text" }
+    # What the installer that Byebytes started wrote down.
+    if (Test-Path "$data\update\installer.log") { Get-Content "$data\update\installer.log" -Tail 80 }
+    throw "Not so: $text"
+}
 function Agent { Get-Process byebytes-agent -ErrorAction SilentlyContinue }
 function Installer { Get-Process msiexec -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -ne 0 } }
 # Run the program, and give back all that it said and how it ended.
