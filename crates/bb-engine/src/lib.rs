@@ -529,8 +529,8 @@ impl Engine {
         if self.is_kept(&removal)? {
             return Err(Error::Refused("it is on your Keep list. Restore it, or take it off the list first".into()));
         }
-        if removal.what.repo.is_some() && !hold::is_clean(&removal.place) {
-            return Err(Error::Refused("it changed while it was on hold. Restore it to see what is new".into()));
+        if removal.what.repo.is_some() {
+            hold::is_clean(&removal.place).map_err(|why| Error::Refused(why.into()))?;
         }
         self.delete(&removal)
     }

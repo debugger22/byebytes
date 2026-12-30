@@ -6,7 +6,7 @@ use crate::{
     parts::{Look, Tick, button, check, heading, headline, path, say},
     shell::{Shell, on},
     theme::{LEAD, SMALL, TITLE},
-    words::{ago, exact, many, short, size},
+    words::{ago, exact, many, sentence, short, size},
 };
 use bb_engine::{bb_store::now, talk::Ticked};
 use bb_scan::Worktree;
@@ -32,11 +32,6 @@ fn name_of(tree: &Worktree) -> String {
     let last = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let (own, repo) = (last(&tree.path), last(&tree.repo));
     if own.starts_with(&repo) { own } else { format!("{repo}-{own}") }
-}
-
-fn sentence(text: &str) -> String {
-    let mut letters = text.chars();
-    letters.next().map(|c| c.to_uppercase().collect::<String>() + letters.as_str()).unwrap_or_default()
 }
 
 impl Shell {

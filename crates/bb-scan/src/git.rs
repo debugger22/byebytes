@@ -101,10 +101,12 @@ pub fn names_programs(checkout: &Path) -> Option<bool> {
 }
 
 /// Git's list of the files in a checkout, with how each is marked. `Err` says whether the checkout
-/// has submodules, which is a reason of its own.
+/// has a repo inside it, which is a reason of its own.
 ///
-/// This comes before any question about status, because status goes into submodules, and each of
-/// those has settings of its own.
+/// This comes before any question about status, because status goes into every repo that is checked
+/// out inside, and each of those has settings of its own. A submodule that was never fetched is an
+/// empty folder. Status does not go into it, and nothing of anyone's is in there. With anything in
+/// that folder it counts as a repo inside, because status would not show a file someone put there.
 pub fn files(checkout: &Path) -> Result<Vec<(u8, PathBuf)>, bool> {
     let Some((0, out)) = run(checkout, &["ls-files", "-v", "-s", "-z"], &[], None) else { return Err(false) };
     let mut files = vec![];
@@ -113,12 +115,25 @@ pub fn files(checkout: &Path) -> Result<Vec<(u8, PathBuf)>, bool> {
         let (Some(mark), Some(rest)) = (entry.first(), entry.get(2..)) else { return Err(false) };
         let Some(tab) = rest.iter().position(|b| *b == b'\t') else { return Err(false) };
         let (about, name) = rest.split_at(tab);
+        let name = from_git(name.get(1..).unwrap_or_default());
         if about.starts_with(b"160000 ") {
-            return Err(true);
+            if !is_empty_or_missing(&checkout.join(&name)) {
+                return Err(true);
+            }
+            continue;
         }
-        files.push((*mark, from_git(name.get(1..).unwrap_or_default())));
+        files.push((*mark, name));
     }
     Ok(files)
+}
+
+/// A real folder with nothing in it, or nothing at all. A link counts as something.
+fn is_empty_or_missing(folder: &Path) -> bool {
+    match folder.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => std::fs::read_dir(folder).is_ok_and(|mut inside| inside.next().is_none()),
+        Ok(_) => false,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
 }
 
 /// Whether a checkout can be asked for its status without starting anything the repo names.

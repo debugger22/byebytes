@@ -493,7 +493,13 @@ impl Shell {
                     .id(("hold", i))
                     .gap(px(14.))
                     .min_h(px(46.))
-                    .child(path(crate::words::short(&held.what.path, &self.env.home)).flex_1())
+                    .child({
+                        let why = self.hold_problem.as_ref().filter(|(of, _)| *of == id).map(|(_, why)| why.clone());
+                        let name = path(crate::words::short(&held.what.path, &self.env.home));
+                        div().flex_1().min_w_0().flex().flex_col().when(why.is_some(), |d| d.py(px(8.))).child(name).children(
+                            why.map(|why| say(("hold-why", i), why).role(Role::Alert).text_size(px(SMALL)).line_height(px(18.)).text_color(t.amber_text)),
+                        )
+                    })
                     .child(quiet(if days == 0 { "Goes today".into() } else { format!("{} left", many(days, "day")) }, t).flex_none())
                     .child(div().flex_none().w(px(70.)).text_right().child(exact(held.what.frees)))
                     .child({

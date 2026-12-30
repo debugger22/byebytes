@@ -61,11 +61,18 @@ pub fn unlock(repo: &Path, place: &Path) {
     git(repo, &["worktree", "unlock"], place);
 }
 
-/// Nothing changed or was added since it was checked.
-pub fn is_clean(place: &Path) -> bool {
+/// Nothing changed or was added since it was checked. Otherwise, why it has to stay.
+pub fn is_clean(place: &Path) -> Result<(), &'static str> {
     let args = ["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"];
     // Status can start programs that a repo names, so ask only one that names none.
-    bb_scan::is_tame(place) && matches!(bb_scan::git(place, &args, &[], None), Some((0, out)) if out.is_empty())
+    if !bb_scan::is_tame(place) {
+        return Err("it has a repo inside, or its repo names programs to run, so Git cannot be asked safely whether it changed. Restore it to look at it");
+    }
+    match bb_scan::git(place, &args, &[], None) {
+        Some((0, out)) if out.is_empty() => Ok(()),
+        Some((0, _)) => Err("it changed while it was on hold. Restore it to see what is new"),
+        _ => Err("Git could not say whether it changed while it was on hold. Restore it to look at it"),
+    }
 }
 
 /// Remove a worktree the way Git wants, so no record of it is left behind.

@@ -266,6 +266,8 @@ pub struct Shell {
     pub said: Option<SharedString>,
     /// What someone asked for that takes a moment, so its button can say so and nobody asks twice.
     pub pending: Option<Pending>,
+    /// Why something on hold could not be put back or deleted. It is said in its own line.
+    pub hold_problem: Option<(i64, String)>,
     job: Option<Job>,
     pub fates: HashMap<PathBuf, Fate>,
     pub problem: Option<String>,
@@ -396,6 +398,7 @@ impl Shell {
             newest: None,
             builds: 0,
             said: None,
+            hold_problem: None,
             pending: None,
             job: None,
             fates: HashMap::new(),
@@ -1039,6 +1042,7 @@ impl Shell {
             return;
         }
         self.pending = Some(Pending::Hold { id, put_back });
+        self.hold_problem = None;
         cx.notify();
         let program = self.env.program.clone();
         let work = cx.background_executor().spawn(async move {
@@ -1049,7 +1053,8 @@ impl Shell {
             let done = work.await;
             let _ = this.update(cx, |this, cx| {
                 this.pending = None;
-                this.problem = done.err();
+                // Beside the button that was pressed, where someone is looking, and in the words of that button.
+                this.hold_problem = done.err().map(|why| (id, crate::words::sentence(&why).replace("Restore it", "Put it back")));
                 this.disk = bb_platform::free_space(&this.env.home).unwrap_or(this.disk);
                 this.forget_stats(cx);
                 if put_back {
@@ -1515,8 +1520,7 @@ impl Shell {
 fn short(said: &str) -> String {
     let rest = said.strip_prefix("Looked again, and ").or_else(|| said.strip_prefix("Looked again: ")).unwrap_or(said);
     let rest = rest.strip_prefix("found ").unwrap_or(rest);
-    let mut letters = rest.chars();
-    letters.next().map_or(String::new(), |first| first.to_uppercase().chain(letters).collect())
+    crate::words::sentence(rest)
 }
 
 /// Every page starts at its top.

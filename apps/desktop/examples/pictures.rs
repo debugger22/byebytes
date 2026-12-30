@@ -15,7 +15,7 @@ fn main() {
 #[cfg(target_os = "macos")]
 fn main() {
     use bb_engine::{
-        bb_store::{Asleep, Shade, now},
+        bb_store::{self, Asleep, Shade, now},
         talk::Needs,
     };
     use bb_scan::{Part, Size, Step};
@@ -74,6 +74,32 @@ fn main() {
         ("looked", |s, _, cx| {
             s.go(Page::Clean, cx);
             s.said = Some("Looked again, and found 2.1 GB more".into());
+        }),
+        ("holds", |s, _, cx| {
+            s.go(Page::Clean, cx);
+            let one = |id: i64, path: &str, mb: u64, days: u64| bb_store::Removal {
+                id,
+                cleanup: 1,
+                what: bb_store::NewRemoval {
+                    rule: "worktree".into(),
+                    name: "Finished worktrees".into(),
+                    path: s.env.home.join(path),
+                    repo: None,
+                    device: 0,
+                    number: 0,
+                    files: 0,
+                    frees: mb * 1_000_000,
+                    hold_until: Some(now() + days * 86_400),
+                },
+                state: bb_store::State::Held,
+                place: PathBuf::new(),
+                reason: None,
+                changed: now(),
+            };
+            s.known.held =
+                vec![one(1, "code/trees/seat-preview", 765, 6), one(2, "code/trees/eta-slide", 144, 6), one(3, "code/relay/web/node_modules", 412, 2)];
+            s.hold_problem = Some((2, "It changed while it was on hold. Put it back to see what is new".into()));
+            s.topic = Topic::Held;
         }),
         ("inside", |s, window, cx| {
             s.phase = Phase::Ready;
@@ -149,6 +175,7 @@ fn main() {
                     (shell.looking, shell.said) = (None, None);
                     shell.topic = Topic::Kind(0);
                     (shell.known.asleep, shell.known.newer, shell.known.waiting) = Default::default();
+                    (shell.known.held, shell.hold_problem) = Default::default();
                     shell.phase = Phase::Ready;
                     shell.agent = Some(true);
                     shell.disk = (31 * GB, 494 * GB);

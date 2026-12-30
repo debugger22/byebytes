@@ -138,6 +138,12 @@ pub fn known_as(path: &Path, project: Option<&Path>, home: &Path) -> String {
     short.unwrap_or(&name).trim_start_matches('.').to_owned()
 }
 
+/// The same words, starting with a capital letter.
+pub fn sentence(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map(|c| c.to_uppercase().collect::<String>() + letters.as_str()).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

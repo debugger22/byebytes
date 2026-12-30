@@ -504,11 +504,36 @@ fn a_finished_worktree_can_be_held_restored_and_removed() {
     let place = engine.held().unwrap()[0].place.clone();
     // Someone works in it while it is on hold.
     write(&place.join("notes"), "an idea");
-    assert!(matches!(engine.remove_held(id), Err(Error::Refused(_))));
+    assert!(matches!(engine.remove_held(id), Err(Error::Refused(why)) if why.contains("changed while it was on hold")));
     fs::remove_file(place.join("notes")).unwrap();
     assert!(matches!(engine.remove_held(id).unwrap(), Outcome::Removed { .. }));
     assert_eq!(git(&app, &["worktree", "list"]).lines().count(), 1);
     assert!(git(&app, &["branch"]).contains("done"), "the branch stays");
+    assert!(s.holding_is_empty());
+}
+
+/// A repo with a submodule that nobody fetched has an empty folder for it in every worktree. Such a
+/// worktree can be finished, and what is on hold can still be deleted.
+#[test]
+fn a_held_worktree_with_an_empty_submodule_can_go() {
+    let s = Setup::new();
+    let app = s.project("app");
+    git(&app, &["update-index", "--add", "--cacheinfo", "160000,1111111111111111111111111111111111111111,vendor/lib"]);
+    git(&app, &["commit", "-qm", "a submodule"]);
+    fs::create_dir_all(app.join("vendor/lib")).unwrap();
+    let tree = s.code("trees/done");
+    git(&app, &["worktree", "add", "-q", "-b", "done", tree.to_str().unwrap()]);
+    fs::create_dir_all(tree.join("vendor/lib")).unwrap();
+    age(&tree, 5);
+    let mut engine = s.engine();
+    let done = s.clean(&mut engine, &Choice { worktrees: true, rules: vec![bb_engine::WORKTREE.into()], ..s.choice() });
+    let Outcome::Held { id, .. } = done[0].1 else { panic!("{done:?}") };
+    let place = engine.held().unwrap()[0].place.clone();
+    // Status would not show a file in the folder of a submodule, so nobody can say that nothing changed.
+    write(&place.join("vendor/lib/notes"), "an idea");
+    assert!(matches!(engine.remove_held(id), Err(Error::Refused(why)) if why.contains("repo inside")));
+    fs::remove_file(place.join("vendor/lib/notes")).unwrap();
+    assert!(matches!(engine.remove_held(id).unwrap(), Outcome::Removed { .. }));
     assert!(s.holding_is_empty());
 }
 

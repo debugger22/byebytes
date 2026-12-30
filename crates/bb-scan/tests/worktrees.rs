@@ -238,3 +238,19 @@ fn a_repo_inside_a_worktree_is_never_asked() {
     assert!(!s.base.join("sprung").exists(), "the scan started a program that a repo inside names");
     expect(find(&all, "nested"), &[Reason::Submodules]);
 }
+
+/// A submodule that nobody fetched is an empty folder. Nothing is in it to lose, and status starts
+/// nothing there. With a file in it, status would not show that file, so the worktree stays.
+#[test]
+fn a_submodule_that_was_never_fetched_holds_nothing() {
+    let s = Setup::new();
+    let t = s.tree("with-link");
+    git(&t, &["update-index", "--add", "--cacheinfo", "160000,1111111111111111111111111111111111111111,vendor/lib"]);
+    git(&t, &["commit", "-qm", "a submodule"]);
+    git(&s.main, &["merge", "-q", "with-link"]);
+    // Git makes this folder in every checkout.
+    fs::create_dir_all(t.join("vendor/lib")).unwrap();
+    expect(find(&s.scan(), "with-link"), &[]);
+    fs::write(t.join("vendor/lib/notes.txt"), "mine\n").unwrap();
+    expect(find(&s.scan(), "with-link"), &[Reason::Submodules]);
+}

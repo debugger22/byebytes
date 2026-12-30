@@ -770,6 +770,47 @@ fn a_real_cleanup_takes_only_what_was_ticked(cx: &mut TestAppContext) {
     assert_eq!(screen.shell.read_with(screen.cx, |s, _| s.model.rows.iter().map(|r| r.path.clone()).collect::<Vec<_>>()), [left]);
 }
 
+/// A hold that cannot be deleted says why in its own line, where the button is. It used to say so
+/// only at the top of the window, far from a long list.
+#[gpui::test]
+fn a_hold_that_cannot_go_says_why_beside_its_button(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let base = bb_scan::real_path(temp.path()).unwrap();
+    let env = real_computer(&base);
+    let app = env.home.join("code/app");
+    write(&app.join("src/main.rs"), "fn main() {}");
+    let git = |folder: &Path, args: &[&str]| {
+        let who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+        assert!(Command::new("git").arg("-C").arg(folder).args(who).args(args).status().unwrap().success(), "git {args:?}");
+    };
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["add", "."]);
+    git(&app, &["commit", "-qm", "first"]);
+    let tree = env.home.join("code/trees/done");
+    git(&app, &["worktree", "add", "-q", "-b", "done", tree.to_str().unwrap()]);
+    let mut command = Command::new(&env.program.path);
+    command.env_clear().envs(env.program.vars.iter().map(|(name, value)| (name, value))).args(["worktree", "done"]).arg(&tree);
+    let held = command.output().unwrap();
+    assert!(held.status.success(), "{held:?}");
+    let place = env.store().unwrap().in_state(bb_store::State::Held).unwrap()[0].place.clone();
+    write(&place.join("notes.txt"), "an idea");
+
+    let mut screen = Screen::open(env.clone(), cx);
+    screen.wait("the first look", |s| s.looking.is_none() && s.loaded);
+    screen.use_control("On hold, ");
+    screen.use_control("Delete now");
+    screen.wait("the answer", |s| s.pending.is_none() && s.hold_problem.is_some());
+    screen.must_say("It changed while it was on hold. Put it back to see what is new");
+    assert_eq!(screen.problem(), None);
+    assert!(place.join("notes.txt").exists());
+
+    fs::remove_file(place.join("notes.txt")).unwrap();
+    screen.use_control("Delete now");
+    screen.wait("the delete", |s| s.pending.is_none() && s.known.held.is_empty());
+    assert_eq!(screen.shell.read_with(screen.cx, |s, _| s.hold_problem.clone()), None);
+    assert!(!place.exists() && !screen.says("On hold"));
+}
+
 #[gpui::test]
 fn a_project_sleeps_and_wakes(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
